@@ -23,6 +23,13 @@
     'For each MCQ, write the correct option letter along with the answer.',
     'Use of log table / calculator is allowed wherever permitted.'
   ].join('\n');
+  const SSC_INSTRUCTIONS = [
+    'All questions are compulsory.',
+    'Use of calculator is not allowed.',
+    'Figures to the right indicate full marks.',
+    'Draw neat, labelled diagrams wherever necessary.',
+    'For each MCQ, write the correct option letter along with the answer.'
+  ].join('\n');
 
   const app = () => window.BoardDeckApp;
   const esc = (s) => String(s == null ? '' : s)
@@ -61,13 +68,17 @@
     return m ? m[3] + '/' + m[2] + '/' + m[1] : String(iso || '');
   }
 
+  // SSC Class 10 streams are textbook-only, 40-mark, 2-hour papers.
+  function isSsc() { const st = app() && app().stream; return !!(st && st.group === 'ssc'); }
+
   function newPaperSettings(subjTitle) {
+    const ssc = isSsc();
     return {
       testName: '',
-      std: 'XII',
+      std: ssc ? 'X' : 'XII',
       subjectLabel: subjTitle || '',
       date: todayISO(),
-      duration: '3 Hours',
+      duration: ssc ? '2 Hours' : '3 Hours',
       hideDateTime: false,
       numStart: 1,
       paperSet: 1,
@@ -76,7 +87,7 @@
       twoCol: false,
       hideMarks: false,
       remark: '',
-      instructions: DEFAULT_INSTRUCTIONS,
+      instructions: ssc ? SSC_INSTRUCTIONS : DEFAULT_INSTRUCTIONS,
       secNotes: {},
       saveOnDownload: true
     };
@@ -107,14 +118,15 @@
       d = DRAFTS[sid] = {
         sid,
         subj,
-        source: saved.source || 'pyq',
+        source: saved.source || (st.group === 'ssc' ? 'tb' : 'pyq'),
         items: Array.isArray(saved.items) ? saved.items : [],
         paper: Object.assign(newPaperSettings(subjectTitle(st, subj)), saved.paper || {}),
         editingId: saved.editingId || null,
         ui: { step: 'select', openCh: null, shown: PAGE_SIZE, randomOpen: false, filters: { section: 'all', year: 'all', mcqOnly: false, search: '', showSol: false } }
       };
     }
-    if (!app().streamHasTextbook(sid) && d.source !== 'pyq') d.source = 'pyq';
+    if (st.group === 'ssc') d.source = 'tb';
+    else if (!app().streamHasTextbook(sid) && d.source !== 'pyq') d.source = 'pyq';
     return d;
   }
 
@@ -185,7 +197,16 @@
     const secs = sections();
     return secs.length ? secs[secs.length - 1][0] : 'other';
   }
+  // A stream may fix the marks of a section for textbook questions (e.g. SSC Science Q.4 = 5M).
+  function tbItem(q) {
+    let marks = defaultMarks(q, 'tb');
+    const sec = secFor(q, 'tb', marks);
+    const fixed = app().stream && app().stream.tbSectionMarks;
+    if (fixed && fixed[sec] > 0) marks = fixed[sec];
+    return { marks, sec };
+  }
   function makeItem(q, src) {
+    if (src === 'tb') { const t = tbItem(q); return { uid: q.uid, src, marks: t.marks, sec: t.sec }; }
     const marks = defaultMarks(q, src);
     return { uid: q.uid, src, marks, sec: secFor(q, src, marks) };
   }
@@ -212,8 +233,8 @@
     }
     if (d.source !== 'pyq') {
       for (const q of app().getTextbookQs(app().streamId).filter(x => x.chapter_id === chId)) {
-        const marks = defaultMarks(q, 'tb');
-        out.push({ q, src: 'tb', marks, sec: secFor(q, 'tb', marks) });
+        const t = tbItem(q);
+        out.push({ q, src: 'tb', marks: t.marks, sec: t.sec });
       }
     }
     // Group by paper section (MCQ → VSA → SA → LA) so PYQs and textbook questions mix per type.
@@ -729,12 +750,12 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const subjKeys = Object.keys(st.subjects);
     const subjSeg = subjKeys.length > 1 ? `<div class="pg-seg">${subjKeys.map(k =>
       `<button class="${S.subj === k ? 'active' : ''}" onclick="PaperGen.setSubj('${esc(k)}')">${esc(st.subjects[k].code || st.subjects[k].navTitle || k)}</button>`).join('')}</div>` : '';
-    const srcSeg = hasTb ? `<div class="pg-seg">${[['pyq', 'Board PYQs'], ['tb', 'Textbook'], ['both', 'Both']].map(([k, l]) =>
+    const srcSeg = hasTb && !isSsc() ? `<div class="pg-seg">${[['pyq', 'Board PYQs'], ['tb', 'Textbook'], ['both', 'Both']].map(([k, l]) =>
       `<button class="${S.source === k ? 'active' : ''}" onclick="PaperGen.setSource('${k}')">${l}</button>`).join('')}</div>` : '';
 
     const banner = `<div class="pg-banner">
       <div class="pg-banner-ic">${A.ICONS.mock}</div>
-      <div class="pg-banner-txt">Pick questions chapter-wise from <b>${st.papersCount || ''} board papers</b>${hasTb ? ' and the <b>textbook exercises</b>' : ''}, or let us build a <b>random board-pattern paper</b> in one tap.</div>
+      <div class="pg-banner-txt">Pick questions chapter-wise from ${isSsc() ? 'the <b>Balbharati textbook exercises</b>' : `<b>${st.papersCount || ''} board papers</b>${hasTb ? ' and the <b>textbook exercises</b>' : ''}`}, or let us build a <b>random board-pattern paper</b> in one tap.</div>
       <button class="btn sm primary" onclick="PaperGen.toggleRandom()">${S.ui.randomOpen ? 'Close Random' : 'Random Paper'}</button>
     </div>`;
 

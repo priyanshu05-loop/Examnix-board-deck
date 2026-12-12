@@ -92,7 +92,11 @@ for (const stream of manifest.streams) {
 // Optional textbook / back-exercise datasets (separate from PYQ counts above).
 let totalTextbook = 0;
 for (const stream of manifest.streams) {
-  if (!stream.textbookUrl) continue;
+  if (!stream.textbookUrl) {
+    // SSC Class 10 streams have no PYQs, so the textbook is their only content.
+    if (stream.group === 'ssc') throw new Error(`${stream.id}: SSC streams need a textbookUrl`);
+    continue;
+  }
   const tbFile = path.join(root, stream.textbookUrl);
   if (!fs.existsSync(tbFile)) {
     throw new Error(`Missing textbook dataset file: ${stream.textbookUrl}`);

@@ -4,7 +4,8 @@ data/<stream>-textbook.json and register it in data/manifest.json.
 
 Standard library only. Run locally (not in CI):
 
-    python3 scripts/scrape-textbook.py --stream all          # phy, chem, bio, math
+    python3 scripts/scrape-textbook.py --stream all          # phy, chem, bio, math (HSC 12)
+    python3 scripts/scrape-textbook.py --stream ssc          # ssc-math, ssc-sci (SSC 10)
     python3 scripts/scrape-textbook.py --stream phy
     python3 scripts/scrape-textbook.py --stream phy --chapters 1,2 --no-solutions   # quick test
 
@@ -25,7 +26,8 @@ CACHE_DIR = os.path.join(ROOT, '.cache', 'shaalaa')
 BASE = 'https://www.shaalaa.com'
 UA = 'Mozilla/5.0 (X11; Linux x86_64) BoardDeckTextbookScraper/1.0'
 
-# Book index page(s) per stream. ch_offset maps a book's chapter N to <stream>-(N+offset).
+# Book index page(s) per stream. A book's chapter N becomes chapter id <subj>-(N+ch_offset);
+# subj defaults to the stream id.
 TB = BASE + '/textbook-solutions/balbharati-solutions-'
 BOOKS = {
     'phy': {
@@ -47,7 +49,23 @@ BOOKS = {
             {'url': TB + 'mathematics-and-statistics-2-arts-and-science-english-standard-12-maharashtra-state-board_198', 'ch_offset': 7},
         ],
     },
+    # SSC Class 10 (Maharashtra State Board, English medium)
+    'ssc-math': {
+        'title': 'Balbharati Mathematics Std 10 (Algebra + Geometry) · Textbook Solutions',
+        'books': [
+            {'url': TB + 'algebra-mathematics-1-english-standard-10-maharashtra-state-board_52', 'ch_offset': 0, 'subj': 'alg'},
+            {'url': TB + 'geometry-mathematics-2-english-standard-10-maharashtra-state-board_50', 'ch_offset': 0, 'subj': 'geo'},
+        ],
+    },
+    'ssc-sci': {
+        'title': 'Balbharati Science & Technology Std 10 (Part 1 + 2) · Textbook Solutions',
+        'books': [
+            {'url': TB + 'science-and-technology-part-1-english-standard-10-maharashtra-state-board_51', 'ch_offset': 0, 'subj': 'sci1'},
+            {'url': TB + 'science-and-technology-2-english-standard-10-maharashtra-state-board_53', 'ch_offset': 0, 'subj': 'sci2'},
+        ],
+    },
 }
+GROUPS = {'all': ['phy', 'chem', 'bio', 'math'], 'ssc': ['ssc-math', 'ssc-sci']}
 
 _last_fetch = [0.0]
 
@@ -230,7 +248,7 @@ def scrape_stream(stream, args):
             n = num + b['ch_offset']
             if want and n not in want:
                 continue
-            ch_id = f'{stream}-{n:02d}'
+            ch_id = f'{b.get("subj", stream)}-{n:02d}'
             if ch_id not in valid_ch:
                 print(f'  skip chapter {num}: {ch_id} not in {stream}.json meta', file=sys.stderr)
                 continue
@@ -281,12 +299,12 @@ def scrape_stream(stream, args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--stream', default='phy', choices=sorted(BOOKS) + ['all'])
+    ap.add_argument('--stream', default='phy', choices=sorted(BOOKS) + sorted(GROUPS))
     ap.add_argument('--chapters', default='', help='comma list of chapter ids, e.g. 1,2 (math: 8 = Part 2 ch 1)')
     ap.add_argument('--no-solutions', action='store_true', help='skip solution pages (fast test)')
     ap.add_argument('--delay', type=float, default=1.5, help='seconds between live requests')
     args = ap.parse_args()
-    streams = ['phy', 'chem', 'bio', 'math'] if args.stream == 'all' else [args.stream]
+    streams = GROUPS.get(args.stream, [args.stream])
     for st in streams:
         scrape_stream(st, args)
 

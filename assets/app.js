@@ -235,6 +235,8 @@
 
   // Interactive hero demo state
   let heroTabIdx = 0;
+  const HOME_BOARD_KEY = 'boarddeck_home_board';
+  let homeBoard = (() => { try { return localStorage.getItem(HOME_BOARD_KEY) === 'ssc' ? 'ssc' : 'hsc'; } catch (e) { return 'hsc'; } })();
   let heroDemoAnswer = null;
 
   // Cloud Sync UI state
@@ -398,6 +400,7 @@
   function getMockConfig(streamId) {
     if (streamId === 'phy' || streamId === 'chem') return { marks: '70M · 3h 00m', secs: 10800 };
     if (streamId === 'math' || streamId === 'eng') return { marks: '80M · 3h 00m', secs: 10800 };
+    if (isSscStream(streamId)) return { marks: '40M · 2h 00m', secs: 7200 };
     return { marks: '50M · 3h 00m', secs: 10800 };
   }
 
@@ -469,7 +472,7 @@
   }
 
   function streamAllowsMathJax(streamId) {
-    return streamId === 'phy' || streamId === 'chem' || streamId === 'math';
+    return streamId === 'phy' || streamId === 'chem' || streamId === 'math' || isSscStream(streamId);
   }
 
   async function ensureStreamLoaded(streamId) {
@@ -489,6 +492,18 @@
 
   function getStreamManifest(streamId) {
     return (MANIFEST && MANIFEST.streams.find(s => s.id === streamId)) || null;
+  }
+
+  // SSC Class 10 streams are textbook-only (no PYQ archive yet).
+  function isSscStream(streamId) {
+    const meta = getStreamManifest(streamId);
+    return !!(meta && meta.group === 'ssc');
+  }
+  function boardLabel(streamId) { return isSscStream(streamId) ? 'SSC' : 'HSC'; }
+  // Views that need PYQs fall back to the textbook view on textbook-only streams.
+  function resolveView(streamId, v) {
+    if (isSscStream(streamId) && (v === 'overview' || v === 'chapter' || v === 'mock')) return 'textbook';
+    return v;
   }
 
   function streamHasTextbook(streamId) {
@@ -567,8 +582,8 @@
       currentMockSubj = currentSubj;
       const pList = getActivePaperList(currentMockSubj);
       currentMockYear = pList[0]?.year || '';
-      view = targetView || 'overview';
-      if (view === 'textbook' && !streamHasTextbook(streamId)) view = 'overview';
+      view = resolveView(streamId, targetView || 'overview');
+      if (view === 'textbook' && !streamHasTextbook(streamId)) view = isSscStream(streamId) ? 'paper' : 'overview';
       state.lastActive = { stream: streamId, view, subj: currentSubj, ch: currentChapter };
       saveState({ skipCloud: true });
       syncHash();
@@ -620,7 +635,7 @@
   }
 
   function navTo(newView, subj, chId) {
-    view = newView;
+    view = routeStream ? resolveView(routeStream, newView) : newView;
     if (subj && ACTIVE_STREAM && ACTIVE_STREAM.subjects[subj]) currentSubj = subj;
     if (chId) currentChapter = chId;
     if (newView === 'mock') {
@@ -688,15 +703,17 @@
         <span class="nav-count">${tbQs.length || tbMeta.textbookCount || ''}</span>
       </button>` : '';
 
+    const ssc = isSscStream(routeStream);
+    const chView = ssc ? 'textbook' : 'chapter';
     let chHtml = '';
     for (const sk of Object.keys(ACTIVE_STREAM.subjects)) {
       const sub = ACTIVE_STREAM.subjects[sk];
       chHtml += `<div class="nav-label">${escapeHtml(sub.navTitle)}</div>`;
       for (const ch of sub.meta) {
-        const qs = sub.questions.filter(q => q.chapter_id === ch.id);
+        const qs = (ssc ? tbQs : sub.questions).filter(q => q.chapter_id === ch.id);
         const mCnt = qs.filter(q => state.mastery[q.uid] === 'mastered').length;
-        const active = view === 'chapter' && currentSubj === sk && currentChapter === ch.id ? 'active' : '';
-        chHtml += `<button class="nav-item ${active}" onclick="navTo('chapter','${sk}','${ch.id}')">
+        const active = view === chView && currentSubj === sk && currentChapter === ch.id ? 'active' : '';
+        chHtml += `<button class="nav-item ${active}" onclick="navTo('${chView}','${sk}','${ch.id}')">
           <span class="nav-title">${escapeHtml(ch.title)}</span>
           <span class="nav-count">${mCnt}/${qs.length}</span>
         </button>`;
@@ -712,7 +729,7 @@
       </div>
       <div class="stream-switcher">
         <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
-          <span class="stream-pill">${escapeHtml(ACTIVE_STREAM.short)}</span>
+          <span class="stream-pill">${boardLabel(routeStream)} · ${escapeHtml(ACTIVE_STREAM.short)}</span>
           <span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(ACTIVE_STREAM.name)}</span>
         </span>
         <div style="display:flex;gap:4px;">
@@ -721,13 +738,13 @@
         </div>
       </div>
 
-      <button class="nav-item ${view === 'overview' ? 'active' : ''}" onclick="navTo('overview')">
+      ${ssc ? '' : `<button class="nav-item ${view === 'overview' ? 'active' : ''}" onclick="navTo('overview')">
         <span class="nav-title">${ICONS.overview} Overview &amp; Strategy</span>
       </button>
       <button class="nav-item ${view === 'mock' ? 'active' : ''}" onclick="navTo('mock')">
         <span class="nav-title">${ICONS.mock} Mock Papers</span>
         <span class="nav-count">${ACTIVE_STREAM.papersCount}</span>
-      </button>
+      </button>`}
       <button class="nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">
         <span class="nav-title">${ICONS.download} Paper Generator</span>
         <span class="nav-count">New</span>
@@ -765,6 +782,8 @@
     const m = document.getElementById('main');
     const core = MANIFEST.streams.filter(s => s.group === 'core');
     const elective = MANIFEST.streams.filter(s => s.group === 'elective');
+    const sscStreams = MANIFEST.streams.filter(s => s.group === 'ssc');
+    const hscStreams = MANIFEST.streams.filter(s => s.group !== 'ssc');
     const totalQs = MANIFEST.streams.reduce((acc, s) => acc + s.questionCount, 0);
 
     let resumeHtml = '';
@@ -792,7 +811,7 @@
         <div class="subj-card" onclick="openStream('${st.id}','overview')" role="button" tabindex="0" onkeydown="if(event.key==='Enter')openStream('${st.id}','overview')">
           <div>
             <div class="subj-top">
-              <span class="stream-pill">HSC · ${escapeHtml(st.code)}</span>
+              <span class="stream-pill">${boardLabel(st.id)} · ${escapeHtml(st.code)}</span>
               <span class="tag">${escapeHtml(st.yearRange)}</span>
             </div>
             <h3 class="subj-title">${escapeHtml(st.name)}</h3>
@@ -813,6 +832,72 @@
         </div>
       `;
     };
+
+    const renderSscCard = (st) => {
+      const tb = getTextbookQs(st.id);
+      const total = tb.length || st.textbookCount || 0;
+      const mCnt = tb.filter(q => state.mastery[q.uid] === 'mastered').length;
+      const pct = tb.length ? Math.round(100 * mCnt / tb.length) : 0;
+      const parts = (st.subLabels || []).length;
+      return `
+        <div class="subj-card" onclick="openStream('${st.id}','textbook')" role="button" tabindex="0" onkeydown="if(event.key==='Enter')openStream('${st.id}','textbook')">
+          <div>
+            <div class="subj-top">
+              <span class="stream-pill">SSC · Class 10</span>
+              <span class="tag">${escapeHtml(st.yearRange)}</span>
+            </div>
+            <h3 class="subj-title">${escapeHtml(st.name)}</h3>
+            <p class="subj-desc">${escapeHtml(st.tagline)}</p>
+          </div>
+          <div class="subj-metrics">
+            <div><div class="subj-metric-val">${total}</div><div class="subj-metric-lbl">Textbook Qs</div></div>
+            <div><div class="subj-metric-val">${pct}%</div><div class="subj-metric-lbl">${mCnt} mastered</div></div>
+            <div><div class="subj-metric-val">${parts} × 40M</div><div class="subj-metric-lbl">Board papers</div></div>
+          </div>
+          <div class="subj-actions" onclick="event.stopPropagation()">
+            <button class="btn" onclick="openStream('${st.id}','textbook')">Textbook Solutions ${ICONS.arrow}</button>
+            <div style="display:flex;gap:8px;">
+              <button class="btn sm" onclick="openStream('${st.id}','paper')">Paper Generator</button>
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    const boardTabs = `
+      <div class="board-switch" data-enter="4">
+        <div class="seg-tabs" role="tablist" aria-label="Board">
+          <div class="seg-ind"></div>
+          <button class="seg-tab" role="tab" aria-selected="${homeBoard === 'hsc'}" onclick="setHomeBoard('hsc')">HSC · Class 12</button>
+          <button class="seg-tab" role="tab" aria-selected="${homeBoard === 'ssc'}" onclick="setHomeBoard('ssc')">SSC · Class 10</button>
+        </div>
+      </div>`;
+
+    const hscGroups = `
+          <div class="group-head">
+            <h2>Compulsory Core · Physics, Chemistry, Mathematics &amp; English</h2>
+            <span>2022–2026 Revised MSBSHSE Official Papers</span>
+          </div>
+          <div class="subject-grid">
+            ${core.map(renderStreamCard).join('')}
+          </div>
+
+          <div class="group-head">
+            <h2>Bifocal Electives · 200-Mark Vocational Subjects</h2>
+            <span>Strict stream separation · 2015–2026 Archive</span>
+          </div>
+          <div class="subject-grid">
+            ${elective.map(renderStreamCard).join('')}
+          </div>`;
+
+    const sscGroups = `
+          <div class="group-head">
+            <h2>SSC Class 10 · Mathematics &amp; Science</h2>
+            <span>Maharashtra State Board · Balbharati textbook solutions (source: Shaalaa)</span>
+          </div>
+          <div class="subject-grid">
+            ${sscStreams.map(renderSscCard).join('')}
+          </div>`;
 
     function buildHeroDemoInner() {
       const sample = HERO_SAMPLES[heroTabIdx] || HERO_SAMPLES[0];
@@ -921,6 +1006,7 @@
               <p data-enter="3">Chapter-mapped PYQs, verified repeat patterns, and 3-hour timed mocks across ${MANIFEST.streams.length} isolated exam streams.</p>
               <div class="hero-cta-row" data-enter="4">
                 <button class="btn primary" onclick="document.getElementById('subjectsDirectory')?.scrollIntoView({behavior:'smooth'})">Explore Subjects ${ICONS.arrow}</button>
+                <button class="btn" onclick="setHomeBoard('ssc', true)">SSC Class 10</button>
                 <button class="btn" onclick="openSyncModal()">${ICONS.cloud} ${syncStatus.user ? 'Cloud Synced' : 'Sign In & Sync'}</button>
               </div>
               <div class="hero-proof" data-enter="5">
@@ -955,7 +1041,7 @@
                     <div class="bento-sub">${totalQs.toLocaleString()} archived MSBSHSE PYQs</div>
                   </div>
                   <div class="bento-bars">
-                    ${MANIFEST.streams.map((st) => {
+                    ${hscStreams.map((st) => {
                       const h = Math.max(22, Math.round((100 * st.questionCount) / maxQ));
                       return `
                         <button type="button" class="bento-bar-btn" onclick="openStream('${st.id}','overview')" title="${escapeHtml(st.name)} (${st.questionCount} PYQs)">
@@ -1002,29 +1088,29 @@
 
         <section class="subjects-section" id="subjectsDirectory">
           ${resumeHtml}
-
-          <div class="group-head">
-            <h2>Compulsory Core · Physics, Chemistry, Mathematics &amp; English</h2>
-            <span>2022–2026 Revised MSBSHSE Official Papers</span>
-          </div>
-          <div class="subject-grid">
-            ${core.map(renderStreamCard).join('')}
-          </div>
-
-          <div class="group-head">
-            <h2>Bifocal Electives · 200-Mark Vocational Subjects</h2>
-            <span>Strict stream separation · 2015–2026 Archive</span>
-          </div>
-          <div class="subject-grid">
-            ${elective.map(renderStreamCard).join('')}
-          </div>
+          ${boardTabs}
+          ${homeBoard === 'ssc' ? sscGroups : hscGroups}
         </section>
       </div>
     `;
     setTimeout(updateTabIndicators, 15);
     scheduleMathJax();
     mountHomeGlass();
+    if (homeBoard === 'ssc') {
+      // Load SSC textbooks once so cards show live mastery; re-render only on first load.
+      const pending = sscStreams.filter(st => streamHasTextbook(st.id) && !TEXTBOOK_CACHE[st.id]);
+      if (pending.length) Promise.all(pending.map(st => ensureTextbookLoaded(st.id))).then(() => {
+        if (view === 'home' && homeBoard === 'ssc') render();
+      });
+    }
   }
+
+  window.setHomeBoard = function (b, scroll) {
+    homeBoard = b === 'ssc' ? 'ssc' : 'hsc';
+    try { localStorage.setItem(HOME_BOARD_KEY, homeBoard); } catch (e) { /* storage unavailable */ }
+    if (view === 'home' || !routeStream) render();
+    if (scroll) setTimeout(() => document.getElementById('subjectsDirectory')?.scrollIntoView({ behavior: 'smooth' }), 30);
+  };
 
   window.setHeroTab = function (idx) {
     heroTabIdx = idx;
@@ -1573,7 +1659,7 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;">
-            <button class="btn sm" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(ch.id)}')">Chapter PYQs</button>
+            ${isSscStream(routeStream) ? `<button class="btn sm" onclick="navTo('paper')">Make Question Paper</button>` : `<button class="btn sm" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(ch.id)}')">Chapter PYQs</button>`}
             <button class="btn sm" onclick="resetTextbookReveal('${escapeHtml(ch.id)}')">Hide All Answers</button>
           </div>
         </div>
@@ -1637,6 +1723,15 @@
     if (!nav) return;
     if (view === 'home' || !routeStream || !ACTIVE_STREAM) {
       nav.innerHTML = '';
+      return;
+    }
+    if (isSscStream(routeStream)) {
+      nav.innerHTML = `
+        <button type="button" class="app-nav-item ${view === 'textbook' ? 'active' : ''}" onclick="navTo('textbook')">Textbook</button>
+        <button type="button" class="app-nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">Review</button>
+        <button type="button" class="app-nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">Paper</button>
+        <button type="button" class="app-nav-item" onclick="toggleDrawer()">Chapters</button>
+      `;
       return;
     }
     nav.innerHTML = `

@@ -2098,3 +2098,6 @@ body.light .skel-block {
   transition: color var(--m-out) var(--m-ease), background-color var(--m-out) var(--m-ease), border-color var(--m-out) var(--m-ease);
 }
 .mascot-min:hover { color: var(--ink); background: var(--raised); border-color: var(--line-strong); }
+
+/* HSC / SSC board switch on the home directory */
+.board-switch { display: flex; justify-content: center; margin: 8px 0 18px; }

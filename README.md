@@ -24,6 +24,8 @@ Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered P
 
 **Textbook Solutions (separate from PYQ counts):** Physics, Chemistry, Biology and Maths (Part 1 + 2) each have a dedicated *Textbook Solutions* tab with Balbharati Std 12 back-exercise and intext questions plus step-by-step solutions, chapter-mapped to the same units as the PYQs. More subjects can be added with the same scraper.
 
+**SSC Class 10 (Maharashtra State Board):** a separate *SSC · Class 10* tab on the home page covers **Mathematics** (Algebra Part 1 + Geometry Part 2) and **Science & Technology** (Part 1 + Part 2). These streams are textbook-only: Balbharati Std 10 exercise questions with step-by-step solutions (source: Shaalaa, linked on every question), plus the Paper Generator set to the 40-mark SSC pattern (Q.1 A/B, Q.2–Q.5; Std X, 2 hours). Data: `data/ssc-math.json`, `data/ssc-sci.json` (chapters and paper sections) and `data/ssc-math-textbook.json`, `data/ssc-sci-textbook.json` (questions).
+
 ## Key Features
 
 - **Hidden answers by default:** Attempt MCQs first for immediate verification or press `R` to reveal full step-by-step solutions.
@@ -87,11 +89,12 @@ node --check assets/sync.js
 
 ```bash
 python3 scripts/scrape-textbook.py --stream all                              # phy, chem, bio, math
+python3 scripts/scrape-textbook.py --stream ssc                              # ssc-math, ssc-sci (Class 10)
 python3 scripts/scrape-textbook.py --stream phy                              # one subject
 python3 scripts/scrape-textbook.py --stream phy --chapters 1 --no-solutions  # quick test
 ```
 
-Progress is saved after every chapter. Maths uses two books: Part 1 maps to `math-01..07` and Part 2 to `math-08..15` (`ch_offset` 7). To add another subject, add its Shaalaa book URL(s) to `BOOKS` in the script and rerun with `--stream <id>`.
+Progress is saved after every chapter. Maths uses two books: Part 1 maps to `math-01..07` and Part 2 to `math-08..15` (`ch_offset` 7). SSC books set their own chapter prefix (`subj`): `alg-`, `geo-`, `sci1-`, `sci2-`. To add another subject, add its Shaalaa book URL(s) to `BOOKS` in the script and rerun with `--stream <id>`.
 
 ## Cloud Sync & Vercel Setup (Deployment Note)
 
