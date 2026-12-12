@@ -20,4 +20,5 @@ jobs:
         run: |
           node --check assets/app.js
           node --check assets/sync.js
+          node --check assets/paper.js
           node --check scripts/inject-env.mjs

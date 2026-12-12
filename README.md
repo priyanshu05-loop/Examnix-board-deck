@@ -22,10 +22,13 @@ Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered P
 | Bifocal | Computer Science | `D-9` | 2015–2026 structured + scan links | 963 Qs |
 | Bifocal | Electronics | `C-2` | Applied & Digital Electronics · SVG circuits | 256 Qs |
 
+**Textbook Solutions (separate from PYQ counts):** Physics, Chemistry, Biology and Maths (Part 1 + 2) each have a dedicated *Textbook Solutions* tab with Balbharati Std 12 back-exercise and intext questions plus step-by-step solutions, chapter-mapped to the same units as the PYQs. More subjects can be added with the same scraper.
+
 ## Key Features
 
 - **Hidden answers by default:** Attempt MCQs first for immediate verification or press `R` to reveal full step-by-step solutions.
 - **Paper-slot strategy:** Maps chapter marks and exam shortcuts (such as CS1 `Q.5` HTML vs C++ pairing and English `Q.4` writing templates).
+- **Textbook back-exercise solutions:** A separate *Textbook Solutions* tab per subject (Physics, Chemistry, Biology, Maths) shows chapter-wise Balbharati exercise questions grouped by exercise, with MCQ checking, hidden solutions, mastery, notes and review queue support. It never mixes into PYQ counts, papers or mock exams.
 - **Timed mock exams:** Sorts each past paper in original paper order with a 3-hour countdown and separate mock state.
 - **Keyboard navigation:** `J` / `K` move across cards, `1–4` answer MCQs, `R` toggles answers, `M` marks mastered, `F` queues review, and `Ctrl+K` opens quick chapter jump.
 - **Cloud Sync + Offline Guest mode:** Persists locally in `localStorage` out of the box and syncs across devices via Google Sign-In (Supabase Auth + Postgres Row Level Security).
@@ -78,6 +81,18 @@ node --check assets/app.js
 node --check assets/sync.js
 ```
 
+### Refreshing textbook solutions
+
+`scripts/scrape-textbook.py` (Python 3, standard library only) pulls Shaalaa's Balbharati textbook solutions into `data/<stream>-textbook.json` and sets `textbookUrl` / `textbookCount` on that stream in `data/manifest.json`. Pages are cached in `.cache/shaalaa/` (git-ignored) with a delay between live requests, so re-runs are quick:
+
+```bash
+python3 scripts/scrape-textbook.py --stream all                              # phy, chem, bio, math
+python3 scripts/scrape-textbook.py --stream phy                              # one subject
+python3 scripts/scrape-textbook.py --stream phy --chapters 1 --no-solutions  # quick test
+```
+
+Progress is saved after every chapter. Maths uses two books: Part 1 maps to `math-01..07` and Part 2 to `math-08..15` (`ch_offset` 7). To add another subject, add its Shaalaa book URL(s) to `BOOKS` in the script and rerun with `--stream <id>`.
+
 ## Cloud Sync & Vercel Setup (Deployment Note)
 
 1. In Supabase, open **SQL Editor** and run [`supabase_schema.sql`](supabase_schema.sql) to create the `boarddeck_profiles` table and Row Level Security policies.
@@ -99,9 +114,11 @@ node --check assets/sync.js
 │   └── sync.js            # Supabase Auth, timestamped merge, debounced cloud push
 ├── data/
 │   ├── manifest.json      # Lightweight index across all 6 streams
+│   ├── *-textbook.json    # Textbook back-exercise solutions (lazy-loaded, separate from PYQs)
 │   └── *.json             # Isolated subject datasets (phy, chem, math, eng, cs, el)
 ├── scripts/
 │   ├── inject-env.mjs     # Vercel build script writing public env vars to assets/supa-env.js
+│   ├── scrape-textbook.py # Shaalaa textbook-solutions scraper -> data/<stream>-textbook.json
 │   └── validate-data.mjs  # Schema, duplicate-ID & reference validator for data/*.json
 ├── index.html             # Application shell, MathJax 3 config & Vercel Analytics
 ├── supabase_schema.sql    # Postgres schema, RLS policies & updated_at trigger

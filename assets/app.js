@@ -58,6 +58,9 @@
   let MANIFEST = null;
   const STREAM_CACHE = {};
   let ACTIVE_STREAM = null;
+  // Textbook / back-exercise solutions: separate lazily-loaded files, never mixed into PYQ `questions`.
+  const TEXTBOOK_CACHE = {};
+  const TEXTBOOK_PENDING = {};
 
   /* ── Zero-Lag Optional liquidGL Multi-Lens Refractor (Desktop Home Only) ── */
   let liquidGLLoadPromise = null;
@@ -484,6 +487,43 @@
     return data;
   }
 
+  function getStreamManifest(streamId) {
+    return (MANIFEST && MANIFEST.streams.find(s => s.id === streamId)) || null;
+  }
+
+  function streamHasTextbook(streamId) {
+    const meta = getStreamManifest(streamId);
+    return !!(meta && meta.textbookUrl);
+  }
+
+  function getTextbookQs(streamId) {
+    const tb = TEXTBOOK_CACHE[streamId];
+    return tb && Array.isArray(tb.questions) ? tb.questions : [];
+  }
+
+  // Resolves to the textbook dataset, or null if the stream has none / it failed to load.
+  function ensureTextbookLoaded(streamId) {
+    if (TEXTBOOK_CACHE[streamId]) return Promise.resolve(TEXTBOOK_CACHE[streamId]);
+    if (TEXTBOOK_PENDING[streamId]) return TEXTBOOK_PENDING[streamId];
+    const meta = getStreamManifest(streamId);
+    if (!meta || !meta.textbookUrl) return Promise.resolve(null);
+    TEXTBOOK_PENDING[streamId] = fetch(meta.textbookUrl)
+      .then(resp => {
+        if (!resp.ok) throw new Error('Failed to load textbook data (' + resp.status + ')');
+        return resp.json();
+      })
+      .then(data => {
+        TEXTBOOK_CACHE[streamId] = data;
+        return data;
+      })
+      .catch(() => {
+        TEXTBOOK_CACHE[streamId] = { questions: [], failed: true };
+        return TEXTBOOK_CACHE[streamId];
+      })
+      .finally(() => { delete TEXTBOOK_PENDING[streamId]; });
+    return TEXTBOOK_PENDING[streamId];
+  }
+
   async function openStream(streamId, targetView, optSubj, optCh) {
     routeStream = streamId;
     document.getElementById('shell').classList.remove('is-home');
@@ -528,6 +568,7 @@
       const pList = getActivePaperList(currentMockSubj);
       currentMockYear = pList[0]?.year || '';
       view = targetView || 'overview';
+      if (view === 'textbook' && !streamHasTextbook(streamId)) view = 'overview';
       state.lastActive = { stream: streamId, view, subj: currentSubj, ch: currentChapter };
       saveState({ skipCloud: true });
       syncHash();
@@ -555,7 +596,7 @@
       return;
     }
     let h = '#' + routeStream + '/' + view;
-    if (view === 'chapter') h += '/' + currentSubj + '/' + currentChapter;
+    if (view === 'chapter' || view === 'textbook') h += '/' + currentSubj + '/' + currentChapter;
     if (h !== location.hash) history.replaceState(null, '', h);
   }
 
@@ -637,7 +678,15 @@
     }
 
     const allQ = getStreamAllQs(ACTIVE_STREAM);
-    const reviewCount = allQ.filter(q => state.mastery[q.uid] === 'review').length;
+    const tbQs = getTextbookQs(routeStream);
+    const reviewCount = allQ.filter(q => state.mastery[q.uid] === 'review').length
+      + tbQs.filter(q => state.mastery[q.uid] === 'review').length;
+    const tbMeta = getStreamManifest(routeStream);
+    const textbookNav = streamHasTextbook(routeStream) ? `
+      <button class="nav-item ${view === 'textbook' ? 'active' : ''}" onclick="navTo('textbook')">
+        <span class="nav-title">${ICONS.book} Textbook Solutions</span>
+        <span class="nav-count">${tbQs.length || tbMeta.textbookCount || ''}</span>
+      </button>` : '';
 
     let chHtml = '';
     for (const sk of Object.keys(ACTIVE_STREAM.subjects)) {
@@ -679,6 +728,10 @@
         <span class="nav-title">${ICONS.mock} Mock Papers</span>
         <span class="nav-count">${ACTIVE_STREAM.papersCount}</span>
       </button>
+      <button class="nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">
+        <span class="nav-title">${ICONS.download} Paper Generator</span>
+        <span class="nav-count">New</span>
+      </button>${textbookNav}
       <button class="nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">
         <span class="nav-title">${ICONS.review} Review Queue</span>
         <span class="nav-count">${reviewCount}</span>
@@ -1101,6 +1154,15 @@
           </div>
         </div>
 
+        ${streamHasTextbook(routeStream) ? `
+        <div class="panel" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+          <div>
+            <strong>${ICONS.book} Textbook Back-Exercise Solutions</strong>
+            <div style="font-size:13px;color:var(--muted);">${getStreamManifest(routeStream).textbookCount || ''} chapter-wise textbook questions with step-by-step solutions. Separate from PYQ counts above.</div>
+          </div>
+          <button class="btn sm primary" onclick="navTo('textbook')">Open Textbook Solutions ${ICONS.arrow}</button>
+        </div>` : ''}
+
         ${tablesHtml}
 
         <div class="panel" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
@@ -1119,7 +1181,10 @@
     `;
   }
 
-  function renderQuestionCard(q, idx, totalInList, isMock) {
+  function renderQuestionCard(q, idx, totalInList, isMock, opts) {
+    const isTextbook = !!(opts && opts.textbook);
+    const keyLabel = isTextbook ? 'textbook key' : 'official key';
+    const solLabel = isTextbook ? 'Textbook Solution' : 'Board Solution';
     const uid = q.uid;
     const mast = isMock ? '' : (state.mastery[uid] || '');
     const cardCls = ['q-card'];
@@ -1153,8 +1218,8 @@
       if (att !== undefined) {
         if (q.correct_idx >= 0) {
           fb = att === q.correct_idx
-            ? `<div class="mcq-feedback ok">Correct — Option ${q.correct_idx + 1} matches official key.</div>`
-            : `<div class="mcq-feedback bad">Incorrect — Official key is Option ${q.correct_idx + 1}. Marked for review.</div>`;
+            ? `<div class="mcq-feedback ok">Correct — Option ${q.correct_idx + 1} matches ${keyLabel}.</div>`
+            : `<div class="mcq-feedback bad">Incorrect — ${isTextbook ? 'Textbook' : 'Official'} key is Option ${q.correct_idx + 1}. Marked for review.</div>`;
         } else {
           fb = `<div class="mcq-feedback">Option ${att + 1} selected. Open full solution below to verify.</div>`;
         }
@@ -1188,14 +1253,16 @@
 
     const srcName = escapeHtml(q.source_name || 'Shaalaa');
     const marksLabel = Number.isInteger(q.marks) ? q.marks + 'M' : q.marks + 'M';
+    const headTag = isTextbook ? (q.page || 'Textbook') : (q.paper_label || q.year);
+    const marksTag = isTextbook && typeof q.marks !== 'number' ? '' : `<span class="tag marks">${marksLabel}</span>`;
 
     return `
       <article class="${cardCls.join(' ')}" id="q-${uid}" data-idx="${idx}" onclick="focusCard(${idx})">
         <div class="q-head">
           <div class="q-meta">
-            <span class="tag">${escapeHtml(q.paper_label || q.year)}</span>
+            <span class="tag">${escapeHtml(headTag)}</span>
             <span class="tag mono">${escapeHtml(q.q_num)}</span>
-            <span class="tag marks">${marksLabel}</span>
+            ${marksTag}
             ${repTag}
           </div>
           ${confHtml}
@@ -1214,7 +1281,7 @@
           <a class="u-link" href="${escapeHtml(q.solution_url || q.paper_url)}" target="_blank" rel="noopener" style="font-size:12.5px;color:var(--muted);">Source (${srcName})</a>
         </div>
         <div class="sol-box ${isRev ? '' : 'hidden'}">
-          <div class="sol-label">${q.correct_idx >= 0 ? 'Option ' + (q.correct_idx + 1) + ' · Solution' : 'Board Solution'}</div>
+          <div class="sol-label">${q.correct_idx >= 0 ? 'Option ' + (q.correct_idx + 1) + ' · Solution' : solLabel}</div>
           ${q.solution_html || `<p>No inline solution cached. Check the source link.</p>`}
         </div>
       </article>
@@ -1385,6 +1452,18 @@
     const m = document.getElementById('main');
     const allQ = getStreamAllQs(ACTIVE_STREAM);
     const list = allQ.filter(q => state.mastery[q.uid] === 'review');
+    const tbList = getTextbookQs(routeStream).filter(q => state.mastery[q.uid] === 'review');
+    if (streamHasTextbook(routeStream) && !TEXTBOOK_CACHE[routeStream]) {
+      const tbPrefix = routeStream + '-tb-';
+      if (Object.keys(state.mastery).some(id => id.startsWith(tbPrefix) && state.mastery[id] === 'review')) {
+        const sid = routeStream;
+        ensureTextbookLoaded(sid).then(() => { if (routeStream === sid && view === 'review') render(); });
+      }
+    }
+    const reviewCards = list.map((q, idx) => renderQuestionCard(q, idx, list.length + tbList.length, false))
+      .concat(tbList.map((q, i) => renderQuestionCard(q, list.length + i, list.length + tbList.length, false, { textbook: true })))
+      .join('');
+    const reviewTotal = list.length + tbList.length;
 
     m.innerHTML = `
       <div class="view-enter">
@@ -1393,11 +1472,127 @@
             <button class="btn sm sidebar-expand-btn" onclick="toggleSidebarCollapse()">${ICONS.sidebar}</button>
             <div>
               <h1 class="page-title">${escapeHtml(ACTIVE_STREAM.name)} Review Queue</h1>
-              <div class="page-meta">${list.length} flagged questions · Strictly scoped to ${escapeHtml(ACTIVE_STREAM.name)}</div>
+              <div class="page-meta">${reviewTotal} flagged questions · Strictly scoped to ${escapeHtml(ACTIVE_STREAM.name)}</div>
             </div>
           </div>
         </div>
-        ${list.length ? list.map((q, idx) => renderQuestionCard(q, idx, list.length, false)).join('') : `<div class="panel" style="text-align:center;padding:42px;color:var(--muted);">Your ${escapeHtml(ACTIVE_STREAM.name)} review queue is empty. Any wrong MCQ or question marked "Review Again" appears here.</div>`}
+        ${reviewTotal ? reviewCards : `<div class="panel" style="text-align:center;padding:42px;color:var(--muted);">Your ${escapeHtml(ACTIVE_STREAM.name)} review queue is empty. Any wrong MCQ or question marked "Review Again" appears here.</div>`}
+      </div>
+    `;
+    scheduleMathJax();
+  }
+
+  // ---- Textbook / back-exercise solutions view ----
+  const tbFilters = { search: '', status: 'all', mcqOnly: false };
+
+  function getTextbookFiltered(chId) {
+    let list = getTextbookQs(routeStream).filter(q => q.chapter_id === chId);
+    if (tbFilters.status !== 'all') {
+      list = list.filter(q => (state.mastery[q.uid] || 'unattempted') === tbFilters.status);
+    }
+    if (tbFilters.mcqOnly) list = list.filter(q => q.is_mcq);
+    const s = tbFilters.search.trim().toLowerCase();
+    if (s) {
+      list = list.filter(q =>
+        (q.prompt_text || '').toLowerCase().includes(s) ||
+        (q.exercise || '').toLowerCase().includes(s) ||
+        (q.q_num || '').toLowerCase().includes(s) ||
+        (q.options || []).some(o => String(o).toLowerCase().includes(s))
+      );
+    }
+    return list;
+  }
+
+  function buildTextbookBody(chId) {
+    const list = getTextbookFiltered(chId);
+    if (!list.length) {
+      const anyInCh = getTextbookQs(routeStream).some(q => q.chapter_id === chId);
+      return anyInCh
+        ? `<div class="panel" style="text-align:center;padding:36px;">No textbook questions match these filters. <button class="btn sm" onclick="clearTextbookFilters()" style="margin-left:8px;">Reset Filters</button></div>`
+        : `<div class="panel" style="text-align:center;padding:36px;color:var(--muted);">No textbook solutions added for this chapter yet.</div>`;
+    }
+    const groups = [];
+    const byName = new Map();
+    for (const q of list) {
+      const key = q.exercise || 'Exercise';
+      if (!byName.has(key)) { byName.set(key, []); groups.push(key); }
+      byName.get(key).push(q);
+    }
+    let html = '';
+    let idx = 0;
+    for (const g of groups) {
+      const qs = byName.get(g);
+      html += `<div class="sec-head"><span>${escapeHtml(g)} <span style="color:var(--muted);font-weight:400;">· ${qs.length} Qs</span></span></div>`;
+      for (const q of qs) html += renderQuestionCard(q, idx++, list.length, false, { textbook: true });
+    }
+    return html;
+  }
+
+  function renderTextbook() {
+    const m = document.getElementById('main');
+    const tb = TEXTBOOK_CACHE[routeStream];
+    if (!tb) {
+      m.innerHTML = `
+        <div class="view-enter">
+          <div class="topbar"><div>
+            <h1 class="page-title">Loading Textbook Solutions...</h1>
+            <div class="page-meta">Fetching back-exercise questions</div>
+          </div></div>
+          <div class="skel-card"><div class="skel-block" style="width:100%;height:38px;margin-bottom:10px;"></div><div class="skel-block" style="width:100%;height:38px;"></div></div>
+        </div>`;
+      const sid = routeStream;
+      ensureTextbookLoaded(sid).then(() => {
+        if (routeStream === sid && view === 'textbook') render();
+      });
+      return;
+    }
+
+    const sub = ACTIVE_STREAM.subjects[currentSubj];
+    const ch = sub.meta.find(x => x.id === currentChapter) || sub.meta[0];
+    const allTb = getTextbookQs(routeStream);
+    const chQsAll = allTb.filter(q => q.chapter_id === ch.id);
+    const mast = chQsAll.filter(q => state.mastery[q.uid] === 'mastered').length;
+
+    let chOpts = '';
+    for (const sk of Object.keys(ACTIVE_STREAM.subjects)) {
+      const s = ACTIVE_STREAM.subjects[sk];
+      for (const c of s.meta) {
+        const n = allTb.filter(q => q.chapter_id === c.id).length;
+        chOpts += `<option value="${escapeHtml(sk)}|${escapeHtml(c.id)}" ${sk === currentSubj && c.id === ch.id ? 'selected' : ''}>${escapeHtml(c.title)} (${n})</option>`;
+      }
+    }
+
+    m.innerHTML = `
+      <div class="view-enter">
+        <div class="topbar">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <button class="btn sm sidebar-expand-btn" onclick="toggleSidebarCollapse()" title="Expand sidebar">${ICONS.sidebar}</button>
+            <div>
+              <h1 class="page-title">Textbook Solutions · ${escapeHtml(ch.title)}</h1>
+              <div class="page-meta">${escapeHtml(tb.title || 'Textbook back-exercise solutions')} · ${mast}/${chQsAll.length} mastered · <span class="mono">J/K</span> next · <span class="mono">R</span> reveal · <span class="mono">1-4</span> MCQ</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn sm" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(ch.id)}')">Chapter PYQs</button>
+            <button class="btn sm" onclick="resetTextbookReveal('${escapeHtml(ch.id)}')">Hide All Answers</button>
+          </div>
+        </div>
+
+        ${tb.failed ? `<div class="panel" style="color:var(--neg);">Could not load textbook data. Check your connection and reopen this tab.</div>` : ''}
+
+        <div class="toolbar">
+          <select onchange="setTextbookChapter(this.value)">${chOpts}</select>
+          <input type="text" placeholder="Search textbook questions..." value="${escapeHtml(tbFilters.search)}" oninput="setTextbookFilter('search', this.value)" />
+          <select onchange="setTextbookFilter('status', this.value)">
+            <option value="all" ${tbFilters.status === 'all' ? 'selected' : ''}>All Progress</option>
+            <option value="unattempted" ${tbFilters.status === 'unattempted' ? 'selected' : ''}>Unattempted</option>
+            <option value="review" ${tbFilters.status === 'review' ? 'selected' : ''}>Review Again</option>
+            <option value="mastered" ${tbFilters.status === 'mastered' ? 'selected' : ''}>Mastered</option>
+          </select>
+          <button class="btn ${tbFilters.mcqOnly ? 'active-filter' : ''}" onclick="toggleTextbookFilter('mcqOnly')">MCQs Only</button>
+        </div>
+
+        <div id="textbookBody">${buildTextbookBody(ch.id)}</div>
       </div>
     `;
     scheduleMathJax();
@@ -1449,6 +1644,7 @@
       <button type="button" class="app-nav-item ${view === 'chapter' ? 'active' : ''}" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(currentChapter)}')">Drill</button>
       <button type="button" class="app-nav-item ${view === 'mock' ? 'active' : ''}" onclick="navTo('mock')">Mock</button>
       <button type="button" class="app-nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">Review</button>
+      <button type="button" class="app-nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">Paper</button>
       <button type="button" class="app-nav-item" onclick="toggleDrawer()">Chapters</button>
     `;
   }
@@ -1474,7 +1670,36 @@
     else if (view === 'mock') renderMock();
     else if (view === 'review') renderReview();
     else if (view === 'archive') renderArchive();
+    else if (view === 'textbook') renderTextbook();
+    else if (view === 'paper') renderPaperGen();
   }
+
+  // Board Paper Generator lives in assets/paper.js (window.PaperGen); app.js only hosts it.
+  function renderPaperGen() {
+    const m = document.getElementById('main');
+    if (window.PaperGen) { window.PaperGen.render(m); return; }
+    m.innerHTML = '<div class="panel" style="margin-top:24px;color:var(--muted);">Loading Paper Generator...</div>';
+    setTimeout(() => { if (view === 'paper') render(); }, 150);
+  }
+
+  // Read-only bridge used by assets/paper.js (Board Paper Generator).
+  window.BoardDeckApp = {
+    get stream() { return ACTIVE_STREAM; },
+    get streamId() { return routeStream; },
+    get subj() { return currentSubj; },
+    get view() { return view; },
+    ICONS,
+    escapeHtml,
+    showToast,
+    scheduleMathJax,
+    extractQSortKey,
+    getStreamAllQs,
+    streamAllowsMathJax,
+    streamHasTextbook,
+    getTextbookQs,
+    ensureTextbookLoaded,
+    textbookReady: (sid) => !!TEXTBOOK_CACHE[sid]
+  };
 
   // User Actions
   window.openStream = openStream;
@@ -1491,7 +1716,8 @@
   };
 
   window.pickMcq = function (uid, optIdx, isMock) {
-    const q = getStreamAllQs(ACTIVE_STREAM).find(x => x.uid === uid);
+    const q = getStreamAllQs(ACTIVE_STREAM).find(x => x.uid === uid)
+      || getTextbookQs(routeStream).find(x => x.uid === uid);
     if (!q) return;
     if (isMock) {
       state.mockAttempts[uid] = optIdx;
@@ -1590,6 +1816,41 @@
     filters.repeatsOnly = false;
     filters.mcqOnly = false;
     render();
+  };
+
+  window.setTextbookFilter = function (key, val) {
+    tbFilters[key] = val;
+    if (key === 'search') {
+      const body = document.getElementById('textbookBody');
+      if (body) { body.innerHTML = buildTextbookBody(currentChapter); scheduleMathJax(); return; }
+    }
+    render();
+  };
+
+  window.toggleTextbookFilter = function (key) {
+    tbFilters[key] = !tbFilters[key];
+    render();
+  };
+
+  window.clearTextbookFilters = function () {
+    tbFilters.search = '';
+    tbFilters.status = 'all';
+    tbFilters.mcqOnly = false;
+    render();
+  };
+
+  window.setTextbookChapter = function (val) {
+    const [sk, chId] = String(val).split('|');
+    navTo('textbook', sk, chId);
+  };
+
+  window.resetTextbookReveal = function (chId) {
+    for (const q of getTextbookQs(routeStream)) {
+      if (q.chapter_id === chId) delete state.revealed[q.uid];
+    }
+    saveState();
+    render();
+    showToast('Answers hidden for this chapter.', 'ok');
   };
 
   window.resetChapterReveal = function (sk, chId) {
@@ -1896,6 +2157,11 @@
       });
     }
     if (ACTIVE_STREAM) {
+      items.push({
+        label: 'Paper Generator',
+        sub: `${ACTIVE_STREAM.name} · Create & download a question paper`,
+        action: () => { closeCmdModal(); navTo('paper'); }
+      });
       for (const sk of Object.keys(ACTIVE_STREAM.subjects)) {
         const sub = ACTIVE_STREAM.subjects[sk];
         for (const ch of sub.meta) {
@@ -1931,7 +2197,7 @@
       return;
     }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
-    if (view !== 'chapter' && view !== 'mock' && view !== 'review') return;
+    if (view !== 'chapter' && view !== 'mock' && view !== 'review' && view !== 'textbook') return;
 
     const cards = Array.from(document.querySelectorAll('.q-card'));
     if (!cards.length) return;

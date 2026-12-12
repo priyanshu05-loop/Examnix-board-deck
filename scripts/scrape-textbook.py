@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Scrape Shaalaa textbook (Balbharati) back-exercise questions + solutions into
+data/<stream>-textbook.json and register it in data/manifest.json.
+
+Standard library only. Run locally (not in CI):
+
+    python3 scripts/scrape-textbook.py --stream all          # phy, chem, bio, math
+    python3 scripts/scrape-textbook.py --stream phy
+    python3 scripts/scrape-textbook.py --stream phy --chapters 1,2 --no-solutions   # quick test
+
+Pages are cached under .cache/shaalaa/ so re-runs are incremental and polite.
+"""
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHE_DIR = os.path.join(ROOT, '.cache', 'shaalaa')
+BASE = 'https://www.shaalaa.com'
+UA = 'Mozilla/5.0 (X11; Linux x86_64) BoardDeckTextbookScraper/1.0'
+
+# Book index page(s) per stream. ch_offset maps a book's chapter N to <stream>-(N+offset).
+TB = BASE + '/textbook-solutions/balbharati-solutions-'
+BOOKS = {
+    'phy': {
+        'title': 'Balbharati Physics Std 12 · Textbook Solutions',
+        'books': [{'url': TB + 'physics-english-standard-12-maharashtra-state-board_194', 'ch_offset': 0}],
+    },
+    'chem': {
+        'title': 'Balbharati Chemistry Std 12 · Textbook Solutions',
+        'books': [{'url': TB + 'chemistry-english-standard-12-maharashtra-state-board_239', 'ch_offset': 0}],
+    },
+    'bio': {
+        'title': 'Balbharati Biology Std 12 · Textbook Solutions',
+        'books': [{'url': TB + 'biology-english-standard-12-maharashtra-state-board_203', 'ch_offset': 0}],
+    },
+    'math': {
+        'title': 'Balbharati Mathematics & Statistics Std 12 (Part 1 + 2) · Textbook Solutions',
+        'books': [
+            {'url': TB + 'mathematics-and-statistics-1-arts-and-science-english-standard-12-maharashtra-state-board_196', 'ch_offset': 0},
+            {'url': TB + 'mathematics-and-statistics-2-arts-and-science-english-standard-12-maharashtra-state-board_198', 'ch_offset': 7},
+        ],
+    },
+}
+
+_last_fetch = [0.0]
+
+
+def fetch(url, delay):
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    key = hashlib.sha1(url.encode('utf8')).hexdigest()
+    path = os.path.join(CACHE_DIR, key + '.html')
+    if os.path.exists(path):
+        with open(path, encoding='utf8') as f:
+            return f.read()
+    wait = delay - (time.time() - _last_fetch[0])
+    if wait > 0:
+        time.sleep(wait)
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': UA})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = r.read().decode('utf8', errors='replace')
+            break
+        except Exception as e:  # noqa: BLE001
+            if attempt == 2:
+                raise
+            print(f'  retry {url}: {e}', file=sys.stderr)
+            time.sleep(3 * (attempt + 1))
+    _last_fetch[0] = time.time()
+    with open(path, 'w', encoding='utf8') as f:
+        f.write(body)
+    return body
+
+
+def balanced(s, start, tag='div'):
+    """Return (outer_html, end_index) of the element whose open tag starts at `start`."""
+    open_re = re.compile(r'<' + tag + r'\b', re.I)
+    close_re = re.compile(r'</' + tag + r'\s*>', re.I)
+    depth = 0
+    pos = start
+    while True:
+        o = open_re.search(s, pos)
+        c = close_re.search(s, pos)
+        if not c:
+            return s[start:], len(s)
+        if o and o.start() < c.start():
+            depth += 1
+            pos = o.end()
+        else:
+            depth -= 1
+            pos = c.end()
+            if depth == 0:
+                return s[start:pos], pos
+
+
+def inner(outer):
+    a = outer.find('>') + 1
+    b = outer.rfind('</')
+    return outer[a:b]
+
+
+def fix_html(h):
+    h = re.sub(r'src="/', 'src="' + BASE + '/', h)
+    h = re.sub(r'<img(?![^>]*loading=)', '<img loading="lazy" referrerpolicy="no-referrer"', h)
+    return h.strip()
+
+
+def to_text(h):
+    t = re.sub(r'<[^>]+>', ' ', h)
+    return re.sub(r'\s+', ' ', html.unescape(t)).strip()
+
+
+def clean_label(t):
+    t = to_text(t)
+    return re.sub(r'\s*\[Pages?[^\]]*\]\s*$', '', t).strip()
+
+
+def parse_chapter_links(book_html):
+    links = {}
+    for m in re.finditer(r'href="(/textbook-solutions/c/[^"#]*-chapter-(\d+)-[^"#]*_\d+)"', book_html):
+        links[int(m.group(2))] = BASE + m.group(1)
+    return dict(sorted(links.items()))
+
+
+def parse_chapter(page):
+    """Yield dicts: group, subgroup, q_num, page, prompt_html, options_html, solution_url, sid."""
+    out = []
+    wraps = list(re.finditer(r'<div class="textbook_solutions_wrap" data-id="(\d+)"', page))
+    for wm in wraps:
+        wrap_html, _ = balanced(page, wm.start())
+        hm = re.search(r'<span class="header_text">(.*?)</span>', wrap_html, re.S)
+        group = clean_label(hm.group(1)) if hm else 'Exercise'
+        tokens = []
+        for m in re.finditer(r'<h4[^>]*>(.*?)</h4>', wrap_html, re.S):
+            tokens.append((m.start(), 'h4', to_text(m.group(1))))
+        for m in re.finditer(r'<div class="qp_result_data" data-id="(\d+)"', wrap_html):
+            tokens.append((m.start(), 'q', m.group(1)))
+        tokens.sort()
+        sub = ''
+        for pos, kind, val in tokens:
+            if kind == 'h4':
+                sub = val
+                continue
+            block, _ = balanced(wrap_html, pos)
+            mm = re.search(r'qp_result_data_data_meta">(.*?)<span class="pg_no">(.*?)</span>', block, re.S)
+            q_num = to_text(mm.group(1)) if mm else ''
+            pg = to_text(mm.group(2)) if mm else ''
+            pi = block.find('<div class="html_text"')
+            prompt_inner = inner(balanced(block, pi)[0]) if pi >= 0 else ''
+            opts = []
+            ul = re.search(r'<ul class="qbq_items">(.*?)</ul>', block, re.S)
+            if ul:
+                opts = [m.group(1) for m in re.finditer(r'<li[^>]*>(.*?)</li>', ul.group(1), re.S)]
+            sm = re.search(r'class="button_link view_solution" href="([^"]+)"', block)
+            sol_url = BASE + html.unescape(sm.group(1)) if sm else ''
+            out.append({
+                'sid': val, 'group': group, 'subgroup': sub, 'q_num': q_num, 'page': pg,
+                'prompt_inner': prompt_inner, 'opts': opts, 'solution_url': sol_url,
+            })
+    return out
+
+
+def parse_solution(page):
+    answers = []
+    for m in re.finditer(r'<div id="answer\d+"', page):
+        outer, _ = balanced(page, m.start())
+        answers.append(fix_html(outer))
+    correct = -1
+    ul = re.search(r'<ul class="qbq_items">(.*?)</ul>', page, re.S)
+    if ul:
+        lis = re.findall(r'<li([^>]*)>', ul.group(1))
+        for i, attrs in enumerate(lis):
+            if 'question_item_answer' in attrs:
+                correct = i
+                break
+    return '\n'.join(answers), correct
+
+
+def strip_p(h):
+    h = h.strip()
+    m = re.fullmatch(r'<p>(.*)</p>', h, re.S)
+    return m.group(1).strip() if m and '<p>' not in m.group(1) else h
+
+
+def write_output(stream, book, questions):
+    out = {
+        'stream': stream,
+        'kind': 'textbook',
+        'title': book['title'],
+        'sourceUrl': book['books'][0]['url'],
+        'questions': questions,
+    }
+    rel = f'data/{stream}-textbook.json'
+    tmp = os.path.join(ROOT, f'{rel}.{os.getpid()}.tmp')
+    with open(tmp, 'w', encoding='utf8') as f:
+        json.dump(out, f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(ROOT, rel))
+    man_path = os.path.join(ROOT, 'data', 'manifest.json')
+    with open(man_path, encoding='utf8') as f:
+        man = json.load(f)
+    for st in man['streams']:
+        if st['id'] == stream:
+            st['textbookUrl'] = rel
+            st['textbookCount'] = len(questions)
+    with open(man_path, 'w', encoding='utf8') as f:
+        f.write(json.dumps(man, ensure_ascii=False))
+    return rel
+
+
+def scrape_stream(stream, args):
+    book = BOOKS[stream]
+    with open(os.path.join(ROOT, 'data', stream + '.json'), encoding='utf8') as f:
+        data = json.load(f)
+    valid_ch = {m['id'] for sub in data['subjects'].values() for m in sub['meta']}
+    want = {int(x) for x in args.chapters.split(',') if x.strip()} if args.chapters else None
+
+    questions = []
+    seen = set()
+    for b in book['books']:
+        chapters = parse_chapter_links(fetch(b['url'], args.delay))
+        print(f'[{stream}] {len(chapters)} chapters in {b["url"].rsplit("/", 1)[-1]}')
+        for num, url in chapters.items():
+            n = num + b['ch_offset']
+            if want and n not in want:
+                continue
+            ch_id = f'{stream}-{n:02d}'
+            if ch_id not in valid_ch:
+                print(f'  skip chapter {num}: {ch_id} not in {stream}.json meta', file=sys.stderr)
+                continue
+            items = parse_chapter(fetch(url, args.delay))
+            print(f'  {ch_id}: {len(items)} questions', flush=True)
+            for it in items:
+                uid = f'{stream}-tb-{it["sid"]}'
+                if uid in seen:
+                    continue
+                seen.add(uid)
+                sol_html, correct = '', -1
+                if not args.no_solutions and it['solution_url']:
+                    try:
+                        sol_html, correct = parse_solution(fetch(it['solution_url'].split('#')[0], args.delay))
+                    except Exception as e:  # noqa: BLE001
+                        print(f'  solution failed {uid}: {e}', file=sys.stderr)
+                opts_html = [fix_html(strip_p(o)) for o in it['opts']]
+                is_mcq = len(opts_html) >= 2
+                subgroup = it['subgroup']
+                # Shaalaa often keeps the "Choose the correct option" heading over the
+                # whole exercise; don't stamp it on written-answer questions.
+                if not is_mcq and 'correct option' in subgroup.lower():
+                    subgroup = ''
+                exercise = it['group'] + (' · ' + subgroup if subgroup else '')
+                questions.append({
+                    'uid': uid,
+                    'chapter_id': ch_id,
+                    'exercise': exercise,
+                    'q_num': it['q_num'],
+                    'page': it['page'],
+                    'marks': None,
+                    'is_mcq': is_mcq,
+                    'prompt_text': to_text(it['prompt_inner']),
+                    'prompt_html': '<div class="html_text">' + fix_html(it['prompt_inner']) + '</div>',
+                    'options': [to_text(o) for o in opts_html] if is_mcq else [],
+                    'options_html': opts_html if is_mcq else [],
+                    'correct_idx': correct if is_mcq and correct < len(opts_html) else -1,
+                    'solution_url': it['solution_url'],
+                    'solution_html': sol_html,
+                    'source_name': 'Shaalaa',
+                })
+            # Save after every chapter so an interrupted run keeps its progress.
+            write_output(stream, book, questions)
+
+    rel = write_output(stream, book, questions)
+    print(f'[{stream}] wrote {rel}: {len(questions)} questions (manifest updated)')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--stream', default='phy', choices=sorted(BOOKS) + ['all'])
+    ap.add_argument('--chapters', default='', help='comma list of chapter ids, e.g. 1,2 (math: 8 = Part 2 ch 1)')
+    ap.add_argument('--no-solutions', action='store_true', help='skip solution pages (fast test)')
+    ap.add_argument('--delay', type=float, default=1.5, help='seconds between live requests')
+    args = ap.parse_args()
+    streams = ['phy', 'chem', 'bio', 'math'] if args.stream == 'all' else [args.stream]
+    for st in streams:
+        scrape_stream(st, args)
+
+
+if __name__ == '__main__':
+    main()
