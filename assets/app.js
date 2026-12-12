@@ -55,6 +55,41 @@
     }
   ];
 
+  // Hero sample MCQs shown when the home page is on the SSC · Class 10 tab (official 2026 March papers).
+  const HERO_SAMPLES_SSC = [
+    {
+      id: 'ssc-math',
+      tab: 'Algebra Q.1',
+      tag: '2026 March · A.P. · 1M',
+      isMath: false,
+      prompt: 'The sum of the first five multiples of 3 is ______.',
+      options: ['45', '55', '15', '75'],
+      correct: 0,
+      explain: '3 + 6 + 9 + 12 + 15 = 45. As an A.P.: <i>S</i><sub>5</sub> = 5/2 × (3 + 15) = 45.'
+    },
+    {
+      id: 'ssc-math',
+      tab: 'Geometry',
+      tag: '2026 March · Circle · 1M',
+      isMath: false,
+      prompt: 'Two circles of radii 4 cm and 5 cm touch each other internally. The distance between their centres is ______.',
+      options: ['4 cm', '5 cm', '1 cm', '9 cm'],
+      correct: 2,
+      explain: 'For circles touching internally, distance between centres = difference of radii = 5 − 4 = 1 cm.'
+    },
+    {
+      id: 'ssc-sci',
+      tab: 'Science 1',
+      tag: '2026 March · Electric Current · 1M',
+      isMath: false,
+      prompt: 'A wire of resistance 100 &Omega; carries a current of 1 A for 10 seconds. The heat produced is ______.',
+      options: ['10 J', '10000 J', '0.1 J', '1000 J'],
+      correct: 3,
+      explain: 'Joule’s law: <i>H</i> = <i>I</i>&sup2;<i>Rt</i> = 1&sup2; × 100 × 10 = 1000 J.'
+    }
+  ];
+  function heroSamples() { return homeBoard === 'ssc' && HERO_SAMPLES_SSC.length ? HERO_SAMPLES_SSC : HERO_SAMPLES; }
+
   let MANIFEST = null;
   const STREAM_CACHE = {};
   let ACTIVE_STREAM = null;
@@ -500,9 +535,14 @@
     return !!(meta && meta.group === 'ssc');
   }
   function boardLabel(streamId) { return isSscStream(streamId) ? 'SSC' : 'HSC'; }
+  // An SSC stream without board papers yet only has textbook views.
+  function isTextbookOnly(streamId) {
+    const meta = getStreamManifest(streamId);
+    return !!(meta && meta.group === 'ssc' && !meta.questionCount);
+  }
   // Views that need PYQs fall back to the textbook view on textbook-only streams.
   function resolveView(streamId, v) {
-    if (isSscStream(streamId) && (v === 'overview' || v === 'chapter' || v === 'mock')) return 'textbook';
+    if (isTextbookOnly(streamId) && (v === 'overview' || v === 'chapter' || v === 'mock')) return 'textbook';
     return v;
   }
 
@@ -583,7 +623,7 @@
       const pList = getActivePaperList(currentMockSubj);
       currentMockYear = pList[0]?.year || '';
       view = resolveView(streamId, targetView || 'overview');
-      if (view === 'textbook' && !streamHasTextbook(streamId)) view = isSscStream(streamId) ? 'paper' : 'overview';
+      if (view === 'textbook' && !streamHasTextbook(streamId)) view = isTextbookOnly(streamId) ? 'paper' : 'overview';
       state.lastActive = { stream: streamId, view, subj: currentSubj, ch: currentChapter };
       saveState({ skipCloud: true });
       syncHash();
@@ -679,12 +719,12 @@
     const stMeta = MANIFEST.streams.find(s => s.id === routeStream);
     const titleName = stMeta ? stMeta.name : routeStream.toUpperCase();
     const mTitle = document.getElementById('mobileTitle');
-    if (mTitle) mTitle.textContent = 'BoardDeck · ' + titleName;
+    if (mTitle) mTitle.textContent = 'Examnix-Boarddeck · ' + titleName;
 
     if (!ACTIVE_STREAM) {
       sb.innerHTML = `
         <div class="brand">
-          <button class="brand-mark" onclick="goHome()"><span class="brand-dot"></span><span>BoardDeck</span></button>
+          <button class="brand-mark" onclick="goHome()"><span class="brand-dot"></span><span>Examnix-Boarddeck</span></button>
           <button class="btn sm" onclick="goHome()">Subjects</button>
         </div>
         <div style="padding:12px;color:var(--muted);font-size:13px;">Loading ${escapeHtml(titleName)}...</div>
@@ -703,7 +743,7 @@
         <span class="nav-count">${tbQs.length || tbMeta.textbookCount || ''}</span>
       </button>` : '';
 
-    const ssc = isSscStream(routeStream);
+    const ssc = isTextbookOnly(routeStream);
     const chView = ssc ? 'textbook' : 'chapter';
     let chHtml = '';
     for (const sk of Object.keys(ACTIVE_STREAM.subjects)) {
@@ -723,13 +763,13 @@
     sb.innerHTML = `
       <div class="brand">
         <button class="brand-mark" onclick="goHome()" title="All subjects">
-          <span class="brand-dot"></span><span>BoardDeck</span>
+          <span class="brand-dot"></span><span>Examnix-Boarddeck</span>
         </button>
         <button class="btn sm" onclick="toggleSidebarCollapse()" title="Collapse sidebar" style="height:26px;padding:0 7px;">${ICONS.sidebar}</button>
       </div>
       <div class="stream-switcher">
         <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
-          <span class="stream-pill">${boardLabel(routeStream)} · ${escapeHtml(ACTIVE_STREAM.short)}</span>
+          <span class="stream-pill">${escapeHtml(ACTIVE_STREAM.short)}</span>
           <span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(ACTIVE_STREAM.name)}</span>
         </span>
         <div style="display:flex;gap:4px;">
@@ -784,7 +824,9 @@
     const elective = MANIFEST.streams.filter(s => s.group === 'elective');
     const sscStreams = MANIFEST.streams.filter(s => s.group === 'ssc');
     const hscStreams = MANIFEST.streams.filter(s => s.group !== 'ssc');
-    const totalQs = MANIFEST.streams.reduce((acc, s) => acc + s.questionCount, 0);
+    const ssc = homeBoard === 'ssc';
+    const boardStreams = ssc ? sscStreams : hscStreams;
+    const totalQs = boardStreams.reduce((acc, s) => acc + s.questionCount, 0);
 
     let resumeHtml = '';
     if (state.lastActive && MANIFEST.streams.some(s => s.id === state.lastActive.stream)) {
@@ -835,12 +877,15 @@
 
     const renderSscCard = (st) => {
       const tb = getTextbookQs(st.id);
-      const total = tb.length || st.textbookCount || 0;
-      const mCnt = tb.filter(q => state.mastery[q.uid] === 'mastered').length;
-      const pct = tb.length ? Math.round(100 * mCnt / tb.length) : 0;
-      const parts = (st.subLabels || []).length;
+      const tbTotal = tb.length || st.textbookCount || 0;
+      const pyq = st.questionCount || 0;
+      const mastered = st.uids.filter(id => state.mastery[id] === 'mastered').length
+        + tb.filter(q => state.mastery[q.uid] === 'mastered').length;
+      const pool = pyq + tb.length;
+      const pct = pool ? Math.round(100 * mastered / pool) : 0;
+      const start = pyq ? 'overview' : 'textbook';
       return `
-        <div class="subj-card" onclick="openStream('${st.id}','textbook')" role="button" tabindex="0" onkeydown="if(event.key==='Enter')openStream('${st.id}','textbook')">
+        <div class="subj-card" onclick="openStream('${st.id}','${start}')" role="button" tabindex="0" onkeydown="if(event.key==='Enter')openStream('${st.id}','${start}')">
           <div>
             <div class="subj-top">
               <span class="stream-pill">SSC · Class 10</span>
@@ -850,14 +895,16 @@
             <p class="subj-desc">${escapeHtml(st.tagline)}</p>
           </div>
           <div class="subj-metrics">
-            <div><div class="subj-metric-val">${total}</div><div class="subj-metric-lbl">Textbook Qs</div></div>
-            <div><div class="subj-metric-val">${pct}%</div><div class="subj-metric-lbl">${mCnt} mastered</div></div>
-            <div><div class="subj-metric-val">${parts} × 40M</div><div class="subj-metric-lbl">Board papers</div></div>
+            ${pyq ? `<div><div class="subj-metric-val">${pyq}</div><div class="subj-metric-lbl">Board PYQs · ${st.repeatCount} repeated</div></div>` : ''}
+            <div><div class="subj-metric-val">${tbTotal}</div><div class="subj-metric-lbl">Textbook Qs</div></div>
+            <div><div class="subj-metric-val">${pct}%</div><div class="subj-metric-lbl">${mastered} mastered</div></div>
           </div>
           <div class="subj-actions" onclick="event.stopPropagation()">
-            <button class="btn" onclick="openStream('${st.id}','textbook')">Textbook Solutions ${ICONS.arrow}</button>
-            <div style="display:flex;gap:8px;">
-              <button class="btn sm" onclick="openStream('${st.id}','paper')">Paper Generator</button>
+            <button class="btn" onclick="openStream('${st.id}','${start}')">Open ${escapeHtml(st.short)} ${ICONS.arrow}</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${pyq ? `<button class="btn sm" onclick="openStream('${st.id}','mock')">Mock (${st.papersCount})</button>` : ''}
+              <button class="btn sm" onclick="openStream('${st.id}','textbook')">Textbook</button>
+              <button class="btn sm" onclick="openStream('${st.id}','paper')">Paper</button>
             </div>
           </div>
         </div>
@@ -893,19 +940,19 @@
     const sscGroups = `
           <div class="group-head">
             <h2>SSC Class 10 · Mathematics &amp; Science</h2>
-            <span>Maharashtra State Board · Balbharati textbook solutions (source: Shaalaa)</span>
+            <span>Maharashtra State Board · 2020–2026 board papers &amp; Balbharati textbook (source: Shaalaa)</span>
           </div>
           <div class="subject-grid">
             ${sscStreams.map(renderSscCard).join('')}
           </div>`;
 
     function buildHeroDemoInner() {
-      const sample = HERO_SAMPLES[heroTabIdx] || HERO_SAMPLES[0];
+      const sample = heroSamples()[heroTabIdx] || heroSamples()[0];
       return `
         <div class="hero-demo-top">
           <div class="seg-tabs" role="tablist">
             <div class="seg-ind"></div>
-            ${HERO_SAMPLES.map((s, idx) => `<button class="seg-tab" role="tab" aria-selected="${idx === heroTabIdx}" onclick="setHeroTab(${idx})">${escapeHtml(s.tab)}</button>`).join('')}
+            ${heroSamples().map((s, idx) => `<button class="seg-tab" role="tab" aria-selected="${idx === heroTabIdx}" onclick="setHeroTab(${idx})">${escapeHtml(s.tab)}</button>`).join('')}
           </div>
           <span class="tag mono" style="font-size:11px;">${escapeHtml(sample.tag)}</span>
         </div>
@@ -932,11 +979,11 @@
       ? `${syncStatus.email ? syncStatus.email.split('@')[0] : 'Synced'}`
       : 'Sign In';
 
-    const repeatTotal = MANIFEST.streams.reduce((a, s) => a + s.repeatCount, 0);
+    const repeatTotal = boardStreams.reduce((a, s) => a + s.repeatCount, 0);
     const repeatPct = totalQs ? Math.round((100 * repeatTotal) / totalQs) : 0;
-    const masteredTotal = MANIFEST.streams.reduce((acc, st) => acc + st.uids.filter(id => state.mastery[id] === 'mastered').length, 0);
+    const masteredTotal = boardStreams.reduce((acc, st) => acc + st.uids.filter(id => state.mastery[id] === 'mastered').length, 0);
     const masteredPct = totalQs ? Math.round((100 * masteredTotal) / totalQs) : 0;
-    const maxQ = Math.max(...MANIFEST.streams.map(s => s.questionCount), 1);
+    const maxQ = Math.max(...boardStreams.map(s => s.questionCount), 1);
     const coreQCount = core.reduce((a, s) => a + s.questionCount, 0);
     const elecQCount = elective.reduce((a, s) => a + s.questionCount, 0);
     const circumference = 2 * Math.PI * 26;
@@ -948,8 +995,8 @@
         <div class="home-header-inner">
           <div class="home-brand">
             <span class="brand-dot"></span>
-            <span class="home-brand-title">BoardDeck</span>
-            <span class="tag mono">HSC 12</span>
+            <span class="home-brand-title">Examnix-Boarddeck</span>
+            <span class="tag mono">${homeBoard === 'ssc' ? 'SSC 10' : 'HSC 12'}</span>
           </div>
           <div class="home-header-actions">
             <button class="btn sm" onclick="openCmdModal()" aria-label="Search subjects or chapters">${ICONS.search} <span class="hide-xs">Jump</span> <span class="kbd">Ctrl+K</span></button>
@@ -1000,27 +1047,29 @@
             <div class="home-hero">
               <div class="hero-eyebrow" data-enter="1">
                 <span class="dot"></span>
-                <span>Maharashtra HSC · Class 12 Science &amp; Bifocal</span>
+                <span>${ssc ? 'Maharashtra SSC · Class 10 Maths &amp; Science' : 'Maharashtra HSC · Class 12 Science &amp; Bifocal'}</span>
               </div>
-              <h1 data-enter="2">HSC boards, engineered to the mark.</h1>
-              <p data-enter="3">Chapter-mapped PYQs, verified repeat patterns, and 3-hour timed mocks across ${MANIFEST.streams.length} isolated exam streams.</p>
+              <h1 data-enter="2">${ssc ? 'SSC boards, engineered to the mark.' : 'HSC boards, engineered to the mark.'}</h1>
+              <p data-enter="3">${ssc
+                ? 'Chapter-mapped 2020–2026 board PYQs, Balbharati textbook solutions, and 2-hour 40-mark mocks for Algebra, Geometry and Science Part 1 &amp; 2.'
+                : `Chapter-mapped PYQs, verified repeat patterns, and 3-hour timed mocks across ${hscStreams.length} isolated exam streams.`}</p>
               <div class="hero-cta-row" data-enter="4">
                 <button class="btn primary" onclick="document.getElementById('subjectsDirectory')?.scrollIntoView({behavior:'smooth'})">Explore Subjects ${ICONS.arrow}</button>
-                <button class="btn" onclick="setHomeBoard('ssc', true)">SSC Class 10</button>
+                <button class="btn" onclick="setHomeBoard('${ssc ? 'hsc' : 'ssc'}', true)">${ssc ? 'HSC Class 12' : 'SSC Class 10'}</button>
                 <button class="btn" onclick="openSyncModal()">${ICONS.cloud} ${syncStatus.user ? 'Cloud Synced' : 'Sign In & Sync'}</button>
               </div>
               <div class="hero-proof" data-enter="5">
                 <div><div class="hero-proof-val mono">${totalQs.toLocaleString()}</div><div class="hero-proof-lbl">Board questions</div></div>
-                <div><div class="hero-proof-val mono">6</div><div class="hero-proof-lbl">Exam streams</div></div>
+                <div><div class="hero-proof-val mono">${ssc ? '4' : '6'}</div><div class="hero-proof-lbl">${ssc ? 'Board papers' : 'Exam streams'}</div></div>
                 <div><div class="hero-proof-val mono">${repeatTotal.toLocaleString()}</div><div class="hero-proof-lbl">Repeat flags</div></div>
-                <div><div class="hero-proof-val mono">2015–26</div><div class="hero-proof-lbl">Official papers</div></div>
+                <div><div class="hero-proof-val mono">${ssc ? '2020–26' : '2015–26'}</div><div class="hero-proof-lbl">Official papers</div></div>
               </div>
             </div>
 
             <div class="hero-right-stage" data-enter="3">
               <div class="hero-airi-wrap" aria-hidden="true">
                 <div class="hero-airi-glow"></div>
-                <img src="assets/mascot/hero-airi.webp" class="hero-airi-img" alt="Airi — BoardDeck Mascot" width="467" height="1100" decoding="async" />
+                <img src="assets/mascot/hero-airi.webp" class="hero-airi-img" alt="Priza — Examnix-Boarddeck Mascot" width="467" height="1100" decoding="async" />
               </div>
 
               <div class="hero-bento">
@@ -1041,7 +1090,7 @@
                     <div class="bento-sub">${totalQs.toLocaleString()} archived MSBSHSE PYQs</div>
                   </div>
                   <div class="bento-bars">
-                    ${hscStreams.map((st) => {
+                    ${boardStreams.map((st) => {
                       const h = Math.max(22, Math.round((100 * st.questionCount) / maxQ));
                       return `
                         <button type="button" class="bento-bar-btn" onclick="openStream('${st.id}','overview')" title="${escapeHtml(st.name)} (${st.questionCount} PYQs)">
@@ -1067,8 +1116,9 @@
                       <div class="gauge-val mono">${masteredPct}%</div>
                     </div>
                     <div class="gauge-meta">
+                      ${ssc ? sscStreams.map(st => `<div class="gauge-row"><span>${escapeHtml(st.name)}</span><strong class="mono">${st.questionCount}</strong></div>`).join('') : `
                       <div class="gauge-row"><span>Core PCMB+Eng</span><strong class="mono">${coreQCount}</strong></div>
-                      <div class="gauge-row"><span>Bifocal CS/EL</span><strong class="mono">${elecQCount}</strong></div>
+                      <div class="gauge-row"><span>Bifocal CS/EL</span><strong class="mono">${elecQCount}</strong></div>`}
                     </div>
                   </div>
                 </div>
@@ -1106,7 +1156,9 @@
   }
 
   window.setHomeBoard = function (b, scroll) {
-    homeBoard = b === 'ssc' ? 'ssc' : 'hsc';
+    const next = b === 'ssc' ? 'ssc' : 'hsc';
+    if (next !== homeBoard) { heroTabIdx = 0; heroDemoAnswer = null; }
+    homeBoard = next;
     try { localStorage.setItem(HOME_BOARD_KEY, homeBoard); } catch (e) { /* storage unavailable */ }
     if (view === 'home' || !routeStream) render();
     if (scroll) setTimeout(() => document.getElementById('subjectsDirectory')?.scrollIntoView({ behavior: 'smooth' }), 30);
@@ -1126,7 +1178,7 @@
 
   window.pickHeroOpt = function (idx) {
     heroDemoAnswer = idx;
-    const sample = HERO_SAMPLES[heroTabIdx] || HERO_SAMPLES[0];
+    const sample = heroSamples()[heroTabIdx] || heroSamples()[0];
     if (sample && typeof sample.correct === 'number') {
       if (idx === sample.correct) {
         mcqStreak += 1;
@@ -1485,6 +1537,11 @@
       .sort((a, b) => extractQSortKey(a.q_num).localeCompare(extractQSortKey(b.q_num)));
 
     const cfg = getMockConfig(routeStream);
+    // Load this subject's paper duration (SSC 2h, HSC 3h) unless a timer is already running.
+    if (!mockTimer.running && mockTimer.stream !== routeStream) {
+      mockTimer.seconds = getMockConfig(routeStream).secs;
+      mockTimer.stream = routeStream;
+    }
     const hrs = String(Math.floor(mockTimer.seconds / 3600)).padStart(2, '0');
     const mins = String(Math.floor((mockTimer.seconds % 3600) / 60)).padStart(2, '0');
     const secs = String(mockTimer.seconds % 60).padStart(2, '0');
@@ -1659,7 +1716,7 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;">
-            ${isSscStream(routeStream) ? `<button class="btn sm" onclick="navTo('paper')">Make Question Paper</button>` : `<button class="btn sm" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(ch.id)}')">Chapter PYQs</button>`}
+            ${isTextbookOnly(routeStream) ? `<button class="btn sm" onclick="navTo('paper')">Make Question Paper</button>` : `<button class="btn sm" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(ch.id)}')">Chapter PYQs</button>`}
             <button class="btn sm" onclick="resetTextbookReveal('${escapeHtml(ch.id)}')">Hide All Answers</button>
           </div>
         </div>
@@ -1725,7 +1782,7 @@
       nav.innerHTML = '';
       return;
     }
-    if (isSscStream(routeStream)) {
+    if (isTextbookOnly(routeStream)) {
       nav.innerHTML = `
         <button type="button" class="app-nav-item ${view === 'textbook' ? 'active' : ''}" onclick="navTo('textbook')">Textbook</button>
         <button type="button" class="app-nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">Review</button>
@@ -2318,7 +2375,7 @@
     }
   });
 
-  // Airi Mascot Companion
+  // Priza Mascot Companion
   const MASCOT_POSES = {
     idle: 'idle',
     happy: 'happy',
@@ -2368,6 +2425,33 @@
       'Hit Ctrl+K anytime to jump straight to any chapter.',
       'Questions asked 2x+ carry the highest board ROI.',
       'Section A 1-markers lock in 18 free marks if you drill them.'
+    ],
+    // SSC Class 10 lines, used while an SSC subject is open (falls back to the pools above).
+    ssc_idle: [
+      'Class 10 mode on. Ready when you are.',
+      'SSC 2026 March papers are live.',
+      'Q.1 is 8 easy marks. Start there.',
+      'Board papers love the textbook activities.',
+      'One chapter a day keeps the boards away.'
+    ],
+    ssc_happy: [
+      'Correct! Board-ready answer.',
+      'Nice! That one repeats in SSC papers.',
+      'Locked in. Keep that pace.'
+    ],
+    ssc_focus: [
+      'Mock lock-in. Eyes on the paper.',
+      'Pace yourself: 2 hours, 40 marks.',
+      'Finish Q.1 MCQs in the first 10 minutes.'
+    ],
+    ssc_tips: [
+      'Geometry theorems come straight from the textbook. Learn the proofs.',
+      'Algebra Q.2 and Q.3 activities are copied from practice sets.',
+      'Science: "Give scientific reasons" questions repeat every year.',
+      'Draw neat, labelled diagrams for easy Science marks.',
+      'Use the Paper Generator to make a 40-mark practice paper.',
+      'Questions asked 2x+ carry the highest board ROI.',
+      'Press R to toggle solutions without touching the mouse.'
     ]
   };
   let mcqStreak = 0;
@@ -2375,7 +2459,8 @@
   let mascotPreloaded = false;
 
   function pickLine(poolKey, fallback) {
-    const arr = MASCOT_LINES[poolKey];
+    const sscArr = routeStream && isSscStream(routeStream) ? MASCOT_LINES['ssc_' + poolKey] : null;
+    const arr = sscArr || MASCOT_LINES[poolKey];
     if (!arr || !arr.length) return fallback || 'Ready when you are.';
     return arr[Math.floor(Math.random() * arr.length)];
   }
@@ -2485,7 +2570,7 @@
     } catch (err) {
       document.getElementById('main').innerHTML = `
         <div class="panel" style="margin-top:40px;text-align:center;">
-          <h3>Unable to load BoardDeck data</h3>
+          <h3>Unable to load Examnix-Boarddeck data</h3>
           <p style="color:var(--muted);">Serve this folder over HTTP/HTTPS (e.g. Vercel or <code>python -m http.server</code>) so JSON datasets load properly.</p>
         </div>
       `;

@@ -1,4 +1,4 @@
-// BoardDeck Cloud Sync Layer (Supabase Auth + Postgres JSONB + Local Fallback)
+// Examnix-Boarddeck Cloud Sync Layer (Supabase Auth + Postgres JSONB + Local Fallback)
 (function () {
   const CFG_KEY = 'boarddeck_supabase_cfg';
 

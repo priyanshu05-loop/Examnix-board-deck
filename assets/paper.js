@@ -1,4 +1,4 @@
-/* BoardDeck · Board Paper Generator
+/* Examnix-Boarddeck · Board Paper Generator
  * Build a board-pattern question paper from the existing PYQ + textbook datasets,
  * brand it for an institute, and export Question Paper / Answer Key / Solutions
  * as print-ready pages (browser "Save as PDF").
@@ -70,6 +70,8 @@
 
   // SSC Class 10 streams are textbook-only, 40-mark, 2-hour papers.
   function isSsc() { const st = app() && app().stream; return !!(st && st.group === 'ssc'); }
+  // SSC stream with no board papers yet: textbook is the only question source.
+  function tbOnly() { return isSsc() && !app().stream.papersCount; }
 
   function newPaperSettings(subjTitle) {
     const ssc = isSsc();
@@ -118,14 +120,14 @@
       d = DRAFTS[sid] = {
         sid,
         subj,
-        source: saved.source || (st.group === 'ssc' ? 'tb' : 'pyq'),
+        source: saved.source || (st.group === 'ssc' ? (st.papersCount ? 'both' : 'tb') : 'pyq'),
         items: Array.isArray(saved.items) ? saved.items : [],
         paper: Object.assign(newPaperSettings(subjectTitle(st, subj)), saved.paper || {}),
         editingId: saved.editingId || null,
         ui: { step: 'select', openCh: null, shown: PAGE_SIZE, randomOpen: false, filters: { section: 'all', year: 'all', mcqOnly: false, search: '', showSol: false } }
       };
     }
-    if (st.group === 'ssc') d.source = 'tb';
+    if (st.group === 'ssc' && !st.papersCount) d.source = 'tb';
     else if (!app().streamHasTextbook(sid) && d.source !== 'pyq') d.source = 'pyq';
     return d;
   }
@@ -750,12 +752,12 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const subjKeys = Object.keys(st.subjects);
     const subjSeg = subjKeys.length > 1 ? `<div class="pg-seg">${subjKeys.map(k =>
       `<button class="${S.subj === k ? 'active' : ''}" onclick="PaperGen.setSubj('${esc(k)}')">${esc(st.subjects[k].code || st.subjects[k].navTitle || k)}</button>`).join('')}</div>` : '';
-    const srcSeg = hasTb && !isSsc() ? `<div class="pg-seg">${[['pyq', 'Board PYQs'], ['tb', 'Textbook'], ['both', 'Both']].map(([k, l]) =>
+    const srcSeg = hasTb && !tbOnly() ? `<div class="pg-seg">${[['pyq', 'Board PYQs'], ['tb', 'Textbook'], ['both', 'Both']].map(([k, l]) =>
       `<button class="${S.source === k ? 'active' : ''}" onclick="PaperGen.setSource('${k}')">${l}</button>`).join('')}</div>` : '';
 
     const banner = `<div class="pg-banner">
       <div class="pg-banner-ic">${A.ICONS.mock}</div>
-      <div class="pg-banner-txt">Pick questions chapter-wise from ${isSsc() ? 'the <b>Balbharati textbook exercises</b>' : `<b>${st.papersCount || ''} board papers</b>${hasTb ? ' and the <b>textbook exercises</b>' : ''}`}, or let us build a <b>random board-pattern paper</b> in one tap.</div>
+      <div class="pg-banner-txt">Pick questions chapter-wise from ${tbOnly() ? 'the <b>Balbharati textbook exercises</b>' : `<b>${st.papersCount || ''} board papers</b>${hasTb ? ' and the <b>textbook exercises</b>' : ''}`}, or let us build a <b>random board-pattern paper</b> in one tap.</div>
       <button class="btn sm primary" onclick="PaperGen.toggleRandom()">${S.ui.randomOpen ? 'Close Random' : 'Random Paper'}</button>
     </div>`;
 

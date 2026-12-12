@@ -1,14 +1,14 @@
-# BoardDeck — HSC Class 12 PYQ & Mock Exam Workspace
+# Examnix-Boarddeck — HSC Class 12 PYQ & Mock Exam Workspace
 
 **Live app:** [boardeck.vercel.app](https://boardeck.vercel.app)
 
-BoardDeck is a static, offline-first revision workspace built for Maharashtra State Board (MSBSHSE) Class 12 Science students. Compulsory Science papers (`Physics`, `Chemistry`, `Mathematics`, `Biology`, `English`) and Bifocal electives (`Computer Science D-9`, `Electronics C-2`) stay strictly isolated with their own chapter trees, weightage tables, past papers, review queues, and timed mock exams.
+Examnix-Boarddeck is a static, offline-first revision workspace built for Maharashtra State Board (MSBSHSE) Class 12 Science students. Compulsory Science papers (`Physics`, `Chemistry`, `Mathematics`, `Biology`, `English`) and Bifocal electives (`Computer Science D-9`, `Electronics C-2`) stay strictly isolated with their own chapter trees, weightage tables, past papers, review queues, and timed mock exams.
 
-![BoardDeck Home & Subject Switcher](assets/home.png)
+![Examnix-Boarddeck Home & Subject Switcher](assets/home.png)
 
 ## Why I built this
 
-Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered PDFs, broken textbook-back links, and solutions that spoil the answer before you even attempt the question. I built BoardDeck for myself and my classmates so every chapter-mapped PYQ, repeat frequency flag, and 3-hour mock paper lives in one fast workspace that works on both laptop and phone without losing progress.
+Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered PDFs, broken textbook-back links, and solutions that spoil the answer before you even attempt the question. I built Examnix-Boarddeck for myself and my classmates so every chapter-mapped PYQ, repeat frequency flag, and 3-hour mock paper lives in one fast workspace that works on both laptop and phone without losing progress.
 
 ## Covered Subjects (3,400 Questions · 1,060 Repeat Flags)
 
@@ -24,7 +24,7 @@ Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered P
 
 **Textbook Solutions (separate from PYQ counts):** Physics, Chemistry, Biology and Maths (Part 1 + 2) each have a dedicated *Textbook Solutions* tab with Balbharati Std 12 back-exercise and intext questions plus step-by-step solutions, chapter-mapped to the same units as the PYQs. More subjects can be added with the same scraper.
 
-**SSC Class 10 (Maharashtra State Board):** a separate *SSC · Class 10* tab on the home page covers **Mathematics** (Algebra Part 1 + Geometry Part 2) and **Science & Technology** (Part 1 + Part 2). These streams are textbook-only: Balbharati Std 10 exercise questions with step-by-step solutions (source: Shaalaa, linked on every question), plus the Paper Generator set to the 40-mark SSC pattern (Q.1 A/B, Q.2–Q.5; Std X, 2 hours). Data: `data/ssc-math.json`, `data/ssc-sci.json` (chapters and paper sections) and `data/ssc-math-textbook.json`, `data/ssc-sci-textbook.json` (questions).
+**SSC Class 10 (Maharashtra State Board):** a separate *SSC · Class 10* tab on the home page covers **Mathematics** (Algebra Part 1 + Geometry Part 2) and **Science & Technology** (Part 1 + Part 2). Each has **board PYQs from the official 2020–2026 MSBSHSE papers** (March and July; there was no 2021 exam), with chapter drills, repeat flags and timed 40-mark mocks for every paper, plus the Balbharati Std 10 textbook exercises. Every question has a step-by-step solution (source: Shaalaa, linked on every question). The Paper Generator uses the 40-mark SSC pattern (Q.1 A/B, Q.2–Q.5; Std X, 2 hours). Data: `data/ssc-math.json`, `data/ssc-sci.json` (chapters and paper sections) and `data/ssc-math-textbook.json`, `data/ssc-sci-textbook.json` (questions).
 
 ## Key Features
 
@@ -90,11 +90,12 @@ node --check assets/sync.js
 ```bash
 python3 scripts/scrape-textbook.py --stream all                              # phy, chem, bio, math
 python3 scripts/scrape-textbook.py --stream ssc                              # ssc-math, ssc-sci (Class 10)
+python3 scripts/scrape-ssc-pyq.py                                            # SSC 10 board papers 2020–2026 (run after the textbook scrape)
 python3 scripts/scrape-textbook.py --stream phy                              # one subject
 python3 scripts/scrape-textbook.py --stream phy --chapters 1 --no-solutions  # quick test
 ```
 
-Progress is saved after every chapter. Maths uses two books: Part 1 maps to `math-01..07` and Part 2 to `math-08..15` (`ch_offset` 7). SSC books set their own chapter prefix (`subj`): `alg-`, `geo-`, `sci1-`, `sci2-`. To add another subject, add its Shaalaa book URL(s) to `BOOKS` in the script and rerun with `--stream <id>`.
+Progress is saved after every chapter. Maths uses two books: Part 1 maps to `math-01..07` and Part 2 to `math-08..15` (`ch_offset` 7). SSC books set their own chapter prefix (`subj`): `alg-`, `geo-`, `sci1-`, `sci2-`. SSC board questions are mapped to chapters by matching Shaalaa question ids with textbook questions, then by concept, then by keywords; keyword-mapped questions are listed in `.cache/ssc-pyq-mapping.txt` for review. To add another subject, add its Shaalaa book URL(s) to `BOOKS` in the script and rerun with `--stream <id>`.
 
 ## Cloud Sync & Vercel Setup (Deployment Note)
 

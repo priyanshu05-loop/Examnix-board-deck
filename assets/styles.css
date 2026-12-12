@@ -1971,7 +1971,7 @@ body.light .skel-block {
   }
 }
 
-/* Airi Study Companion Dock */
+/* Priza Study Companion Dock */
 .mascot-dock {
   position: fixed;
   right: 16px;
@@ -2101,3 +2101,5 @@ body.light .skel-block {
 
 /* HSC / SSC board switch on the home directory */
 .board-switch { display: flex; justify-content: center; margin: 8px 0 18px; }
+/* Keep two-word stream codes (e.g. "SCI 10") on one line */
+.stream-pill { white-space: nowrap; }

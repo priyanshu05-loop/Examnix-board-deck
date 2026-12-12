@@ -5,20 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="page-type" content="software" />
   <meta name="site-kind" content="software" />
-  <title>BoardDeck — HSC Class 12 PYQ &amp; Mock Workspace</title>
+  <title>Examnix-Boarddeck — HSC Class 12 PYQ &amp; Mock Workspace</title>
   <meta name="description" content="Maharashtra HSC Class 12 board prep workspace across Physics, Chemistry, Mathematics, Biology, English, Computer Science (D-9), and Electronics (C-2), plus SSC Class 10 Maths and Science textbook solutions. Chapter-mapped PYQs, repeat flags, MathJax formulas, timed mocks, and cloud sync." />
   <meta name="theme-color" content="#d4ff00" />
   <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="BoardDeck" />
+  <meta property="og:site_name" content="Examnix-Boarddeck" />
   <meta property="og:url" content="https://boardeck.vercel.app/" />
-  <meta property="og:title" content="BoardDeck — HSC Class 12 PYQ &amp; Mock Workspace" />
+  <meta property="og:title" content="Examnix-Boarddeck — HSC Class 12 PYQ &amp; Mock Workspace" />
   <meta property="og:description" content="Maharashtra HSC Class 12 chapter-mapped board PYQs across Physics, Chemistry, Maths, English, Computer Science, and Electronics." />
   <meta property="og:image" content="https://boardeck.vercel.app/assets/og-preview.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="BoardDeck — Maharashtra HSC Class 12 PYQ &amp; Mock Workspace" />
+  <meta property="og:image:alt" content="Examnix-Boarddeck — Maharashtra HSC Class 12 PYQ &amp; Mock Workspace" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="BoardDeck — HSC Class 12 PYQ &amp; Mock Workspace" />
+  <meta name="twitter:title" content="Examnix-Boarddeck — HSC Class 12 PYQ &amp; Mock Workspace" />
   <meta name="twitter:description" content="Maharashtra HSC Class 12 chapter-mapped board PYQs across Physics, Chemistry, Maths, English, Computer Science, and Electronics." />
   <meta name="twitter:image" content="https://boardeck.vercel.app/assets/og-preview.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0e'/%3E%3Crect x='2' y='2' width='28' height='28' rx='6' fill='none' stroke='%23d4ff00' stroke-width='2'/%3E%3Crect x='8' y='8' width='7' height='7' rx='1.5' fill='%23f5f7fa'/%3E%3Crect x='17' y='8' width='7' height='7' rx='1.5' fill='%23d4ff00'/%3E%3Crect x='8' y='17' width='7' height='7' rx='1.5' fill='%23d4ff00'/%3E%3Crect x='17' y='17' width='7' height='7' rx='1.5' fill='%23f5f7fa'/%3E%3C/svg%3E" />
@@ -75,7 +75,7 @@
           <svg class="icon-svg" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
           Menu
         </button>
-        <div class="mono" style="font-size:13px;font-weight:600;" id="mobileTitle">BoardDeck</div>
+        <div class="mono" style="font-size:13px;font-weight:600;" id="mobileTitle">Examnix-Boarddeck</div>
         <div style="display:flex;align-items:center;gap:6px;">
           <button class="btn sm" onclick="openSyncModal()" title="Cloud Sync" aria-label="Cloud Sync">
             <span class="sync-dot" id="mobileSyncDot"></span>
@@ -85,10 +85,10 @@
       </header>
 
       <main class="workspace" id="main">
-        <div class="boot-stage" aria-label="Loading BoardDeck">
+        <div class="boot-stage" aria-label="Loading Examnix-Boarddeck">
           <div class="boot-pill">
             <span class="brand-dot"></span>
-            <span>BoardDeck</span>
+            <span>Examnix-Boarddeck</span>
           </div>
         </div>
       </main>
@@ -121,20 +121,20 @@
     </div>
   </div>
 
-  <aside class="mascot-dock" id="mascotDock" aria-label="Airi study companion">
-    <button type="button" class="mascot-restore" id="mascotRestore" onclick="toggleMascotDock(false)" title="Show Airi">
-      <span class="brand-dot"></span> Airi
+  <aside class="mascot-dock" id="mascotDock" aria-label="Priza study companion">
+    <button type="button" class="mascot-restore" id="mascotRestore" onclick="toggleMascotDock(false)" title="Show Priza">
+      <span class="brand-dot"></span> Priza
     </button>
     <div class="mascot-card" id="mascotCard">
       <div class="mascot-bubble" id="mascotBubble">
         <div class="mascot-bubble-head">
-          <span class="mascot-name">Airi</span>
-          <button type="button" class="mascot-min" onclick="toggleMascotDock(true)" title="Hide Airi" aria-label="Hide Airi">×</button>
+          <span class="mascot-name">Priza</span>
+          <button type="button" class="mascot-min" onclick="toggleMascotDock(true)" title="Hide Priza" aria-label="Hide Priza">×</button>
         </div>
         <span class="mascot-line" id="mascotLine">Ready when you are.</span>
       </div>
-      <button type="button" class="mascot-avatar-btn" id="mascotAvatarBtn" onclick="nudgeMascot()" title="Click Airi for a study tip">
-        <img id="mascotImg" src="assets/mascot/idle.webp" alt="Airi, BoardDeck study mascot" width="76" height="76" loading="lazy" decoding="async" />
+      <button type="button" class="mascot-avatar-btn" id="mascotAvatarBtn" onclick="nudgeMascot()" title="Click Priza for a study tip">
+        <img id="mascotImg" src="assets/mascot/idle.webp" alt="Priza, Examnix-Boarddeck study mascot" width="76" height="76" loading="lazy" decoding="async" />
       </button>
     </div>
   </aside>
