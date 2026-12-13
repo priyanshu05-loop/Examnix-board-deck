@@ -11,6 +11,16 @@ if (!Array.isArray(manifest.streams) || manifest.streams.length === 0) {
 
 const globalUids = new Set();
 let totalQuestions = 0;
+let cetNoKey = 0;
+const shardCache = new Map(); // MHT CET: question HTML lives in data/mhtcet/<subj>/*.json
+function shard(rel) {
+  if (!shardCache.has(rel)) {
+    const file = path.join(root, rel);
+    if (!fs.existsSync(file)) throw new Error(`Missing HTML shard: ${rel}`);
+    shardCache.set(rel, JSON.parse(fs.readFileSync(file, 'utf8')));
+  }
+  return shardCache.get(rel);
+}
 
 for (const stream of manifest.streams) {
   const dataFile = path.join(root, stream.dataUrl);
@@ -19,6 +29,9 @@ for (const stream of manifest.streams) {
   }
 
   const data = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  if (data.glyphsUrl && !fs.existsSync(path.join(root, data.glyphsUrl))) {
+    throw new Error(`${stream.dataUrl}: missing glyph file ${data.glyphsUrl}`);
+  }
   const sectionIds = new Set((data.sections || []).map((s) => s[0]));
   if (sectionIds.size === 0) {
     throw new Error(`${stream.dataUrl}: sections array is empty`);
@@ -60,19 +73,29 @@ for (const stream of manifest.streams) {
       if (!q.prompt_text && !q.prompt_html) {
         throw new Error(`${q.uid}: missing prompt_text and prompt_html`);
       }
+      if (q.html_shard) {
+        const h = shard(q.html_shard)[q.uid];
+        if (!h || !h.prompt_html) throw new Error(`${q.uid}: not found in ${q.html_shard}`);
+        if (q.is_mcq && (!Array.isArray(h.options_html) || h.options_html.length !== q.options.length)) {
+          throw new Error(`${q.uid}: options_html in ${q.html_shard} does not match options`);
+        }
+      }
 
       if (q.is_mcq) {
         streamMcqCount++;
         if (!Array.isArray(q.options) || q.options.length < 2) {
           throw new Error(`${q.uid}: MCQ must have at least 2 options`);
         }
+        // MHT CET: -1 = the paper PDF's answer key could not be read for this question.
+        const minIdx = stream.group === 'mhtcet' ? -1 : 0;
         if (
           typeof q.correct_idx !== 'number' ||
-          q.correct_idx < 0 ||
+          q.correct_idx < minIdx ||
           q.correct_idx >= q.options.length
         ) {
           throw new Error(`${q.uid}: invalid correct_idx ${q.correct_idx}`);
         }
+        if (q.correct_idx < 0) cetNoKey++;
       }
     }
   }
@@ -153,6 +176,12 @@ for (const stream of manifest.streams) {
 console.log(
   `Validated ${manifest.streams.length} streams and ${totalQuestions} questions (0 duplicates, 0 schema errors).`
 );
+if (cetNoKey) {
+  console.log(`MHT CET: ${cetNoKey} MCQs have no answer key (correct_idx -1).`);
+}
+if (shardCache.size) {
+  console.log(`Checked ${shardCache.size} MHT CET HTML shards.`);
+}
 if (totalTextbook) {
   console.log(`Validated ${totalTextbook} textbook questions.`);
 }

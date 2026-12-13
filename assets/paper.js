@@ -31,6 +31,14 @@
     'For each MCQ, write the correct option letter along with the answer.'
   ].join('\n');
 
+  const CET_INSTRUCTIONS = [
+    'All questions are compulsory. Each question has exactly one correct option.',
+    'Physics and Chemistry carry 1 mark per question; Mathematics carries 2 marks per question.',
+    'There is no negative marking.',
+    'Mark the correct option clearly. Rough work may be done on the question paper.',
+    'Use of calculator or log table is not allowed.'
+  ].join('\n');
+
   const app = () => window.BoardDeckApp;
   const esc = (s) => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -72,24 +80,31 @@
   function isSsc() { const st = app() && app().stream; return !!(st && st.group === 'ssc'); }
   // SSC stream with no board papers yet: textbook is the only question source.
   function tbOnly() { return isSsc() && !app().stream.papersCount; }
+  // MHT CET streams: MCQ-only, shift-wise papers with sharded HTML.
+  function isCet() { const st = app() && app().stream; return !!(st && st.group === 'mhtcet'); }
+  function cetDuration() {
+    const mins = (app().stream && app().stream.examMinutes) || 90;
+    return mins + ' Minutes';
+  }
 
   function newPaperSettings(subjTitle) {
     const ssc = isSsc();
+    const cet = isCet();
     return {
       testName: '',
-      std: ssc ? 'X' : 'XII',
+      std: cet ? '' : ssc ? 'X' : 'XII',
       subjectLabel: subjTitle || '',
       date: todayISO(),
-      duration: ssc ? '2 Hours' : '3 Hours',
+      duration: cet ? cetDuration() : ssc ? '2 Hours' : '3 Hours',
       hideDateTime: false,
       numStart: 1,
       paperSet: 1,
       shuffleOpts: false,
-      groupSections: true,
+      groupSections: !cet,
       twoCol: false,
       hideMarks: false,
       remark: '',
-      instructions: ssc ? SSC_INSTRUCTIONS : DEFAULT_INSTRUCTIONS,
+      instructions: cet ? CET_INSTRUCTIONS : ssc ? SSC_INSTRUCTIONS : DEFAULT_INSTRUCTIONS,
       secNotes: {},
       saveOnDownload: true
     };
@@ -223,6 +238,11 @@
     const m = String(y || '').match(/\d{4}/);
     return (m ? parseInt(m[0], 10) : 0) * 10 + (String(y).includes('July') ? 1 : 2);
   }
+  // Newest first; shift-wise papers (paper_date) by date, evening after morning.
+  function qDateKey(q) { return (q.paper_date || '') + (/evening/i.test(q.year || '') ? 'b' : 'a'); }
+  function cmpNewest(a, b) {
+    return (yearKey(b.year) - yearKey(a.year)) || (qDateKey(b) < qDateKey(a) ? -1 : qDateKey(b) > qDateKey(a) ? 1 : 0);
+  }
 
   function chapterPool(chId) {
     const d = S;
@@ -230,7 +250,7 @@
     const out = [];
     if (d.source !== 'tb') {
       const qs = (st.subjects[d.subj] ? st.subjects[d.subj].questions : []).filter(q => q.chapter_id === chId);
-      qs.sort((a, b) => (yearKey(b.year) - yearKey(a.year)) || (app().extractQSortKey(a.q_num) < app().extractQSortKey(b.q_num) ? -1 : 1));
+      qs.sort((a, b) => cmpNewest(a, b) || (app().extractQSortKey(a.q_num) < app().extractQSortKey(b.q_num) ? -1 : 1));
       for (const q of qs) { const marks = defaultMarks(q, 'pyq'); out.push({ q, src: 'pyq', marks, sec: secFor(q, 'pyq', marks) }); }
     }
     if (d.source !== 'pyq') {
@@ -316,7 +336,7 @@
 
     const blocks = [];
     let qno = Math.max(1, parseInt(paper.numStart, 10) || 1);
-    if (paper.groupSections) {
+    if (paper.groupSections && !isCet()) {
       for (const k of order) {
         let list = bySec.get(k);
         if (set > 1) list = shuffled(list, rand);
@@ -372,7 +392,7 @@
   function headerHtml(ctx, kindLabel) {
     const p = ctx.paper, pr = ctx.profile, r = ctx.resolved;
     const left = [
-      p.std ? '<div><b>Std :</b> ' + esc(p.std) + '</div>' : '',
+      !isCet() && p.std ? '<div><b>Std :</b> ' + esc(p.std) + '</div>' : '',
       '<div><b>Subject :</b> ' + esc(p.subjectLabel || ctx.subject) + '</div>',
       (ctx.kind === 'qp' && p.hideMarks) ? '' : '<div><b>Total Marks :</b> ' + esc(fmtM(r.marks)) + '</div>'
     ].join('');
@@ -525,6 +545,8 @@ table.key td p { display: inline; margin: 0; }
 .kq { white-space: nowrap; font-weight: 700; }
 .wish { text-align: center; font-style: italic; font-weight: 700; margin-top: 6mm; }
 mjx-container { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container svg { fill: currentColor; stroke: currentColor; stroke-width: 0; }
+mjx-container[display="true"] { display: block; text-align: center; margin: 1mm 0; }
 body.preview { background: #fff; }
 body.preview .sheet { margin: 0 auto; box-shadow: none; }
 @media print {
@@ -553,7 +575,7 @@ function done(){var s=document.getElementById('st');if(s)s.textContent='Ready �
 var fired=false;function go(){if(fired)return;fired=true;Promise.race([Promise.all([imgs(),mj()]),new Promise(function(r){setTimeout(r,15000);})]).then(done);}
 if(document.readyState==='complete')go();else window.addEventListener('load',go);})();<\/script>`;
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${DOC_CSS}</style>${mjConfig}</head>` +
-      `<body class="${o.preview ? 'preview' : ''}">${bar}<div class="sheet${pr.border ? ' bordered' : ''}">${wm}<div class="content ${math ? 'tex2jax_process' : 'tex2jax_ignore'}">${headerHtml(Object.assign({}, ctx, { kind }), label)}${body}</div></div>${ready}</body></html>`;
+      `<body class="${o.preview ? 'preview' : ''}">${glyphDefs(body)}${bar}<div class="sheet${pr.border ? ' bordered' : ''}">${wm}<div class="content ${math ? 'tex2jax_process' : 'tex2jax_ignore'}">${headerHtml(Object.assign({}, ctx, { kind }), label)}${body}</div></div>${ready}</body></html>`;
   }
 
   function fileTitle(ctx, kind) {
@@ -576,6 +598,43 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
 
   async function withTextbook(items) {
     if (items.some(i => i.src === 'tb') && !tbLoaded()) await app().ensureTextbookLoaded(app().streamId);
+    // MHT CET keeps question HTML in shards; load it before the paper is built.
+    if (app().ensureQuestionHtml) await app().ensureQuestionHtml(items.map(i => (lookup(i.uid) || {}).q).filter(Boolean));
+  }
+
+  // Cards drawn in the generator whose HTML is not loaded yet; fetched after render, then redrawn.
+  let htmlWanted = [];
+  let htmlLoading = false;
+  function wantHtml(q) {
+    const A = app();
+    if (A.questionNeedsHtml && A.questionNeedsHtml(q)) { htmlWanted.push(q); return true; }
+    return false;
+  }
+  function loadWantedHtml() {
+    if (!htmlWanted.length || htmlLoading) { htmlWanted = []; return; }
+    const list = htmlWanted;
+    htmlWanted = [];
+    htmlLoading = true;
+    const sid = app().streamId;
+    app().ensureQuestionHtml(list).then(() => {
+      htmlLoading = false;
+      if (app().streamId === sid) rerender();
+    });
+  }
+  const SKEL = '<div class="skel-block" style="width:90%;height:14px;margin-bottom:8px;"></div><div class="skel-block" style="width:60%;height:14px;"></div>';
+
+  // Pre-rendered SVG math references glyph paths kept once in the app page; copy the used ones.
+  function glyphDefs(html) {
+    const holder = document.querySelector('.mjx-glyphs');
+    if (!holder || html.indexOf('#MJX-') < 0) return '';
+    const ids = new Set();
+    html.replace(/href="#(MJX-[^"]+)"/g, (_, id) => { ids.add(id); return _; });
+    let paths = '';
+    for (const id of ids) {
+      const el = holder.querySelector('[id="' + id.replace(/"/g, '') + '"]');
+      if (el) paths += el.outerHTML;
+    }
+    return paths ? '<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0" aria-hidden="true"><defs>' + paths + '</defs></svg>' : '';
   }
 
   async function exportDoc(kind, mode, items, paper) {
@@ -742,6 +801,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
       </div>`;
     if (S.ui.step === 'settings') schedulePreview(true);
     A.scheduleMathJax();
+    loadWantedHtml();
   }
 
   /* Step 1 — select */
@@ -795,9 +855,10 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const showSol = S.ui.filters.showSol;
     const tagSrc = e.src === 'pyq' ? esc(q.year || q.paper_label || 'PYQ') + ' · ' + esc(q.q_num || '') : 'Textbook' + (q.page ? ' · ' + esc(q.page) : '') + (q.exercise ? ' · ' + esc(String(q.exercise).replace(/^Exercises?\s*·\s*/i, '')) : '');
     const sec = secInfo(e.sec);
+    const pending = wantHtml(q);
     const optsHtml = q.is_mcq && q.options && q.options.length ? `<div class="pg-opts">${q.options.map((o, i) =>
-      `<div class="pg-opt ${showSol && i === q.correct_idx ? 'ok' : ''}"><b>${optLabel(i, profile.optStyle)}</b> <span>${(q.options_html && q.options_html[i]) || esc(o)}</span></div>`).join('')}</div>` : '';
-    const sol = showSol ? `<div class="sol-box"><div class="sol-label">Solution</div>${q.solution_html || '<p>No inline solution cached.</p>'}</div>` : '';
+      `<div class="pg-opt ${showSol && i === q.correct_idx ? 'ok' : ''}"><b>${optLabel(i, profile.optStyle)}</b> <span>${pending ? '…' : (q.options_html && q.options_html[i]) || esc(o)}</span></div>`).join('')}</div>` : '';
+    const sol = showSol ? `<div class="sol-box"><div class="sol-label">Solution</div>${pending ? '<p>Loading…</p>' : q.solution_html || '<p>No inline solution cached.</p>'}</div>` : '';
     const mathCls = A.streamAllowsMathJax(A.streamId) ? 'tex2jax_process' : 'tex2jax_ignore';
     const marks = opts && opts.marks != null ? opts.marks : e.marks;
     return `<article class="pg-q ${sel ? 'is-sel' : ''} ${mathCls}" data-uid="${esc(q.uid)}" data-src="${e.src}" onclick="PaperGen.toggle(event,this)">
@@ -808,7 +869,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         <span class="tag marks">${fmtM(marks)}M${e.src === 'tb' ? '*' : ''}</span>
         ${(q.repeat_count || 1) >= 2 ? `<span class="tag repeat">Asked ${q.repeat_count}x</span>` : ''}
       </div>
-      <div class="q-prompt">${q.prompt_html || '<p>' + esc(q.prompt_text) + '</p>'}</div>
+      <div class="q-prompt">${pending ? SKEL : q.prompt_html || '<p>' + esc(q.prompt_text) + '</p>'}</div>
       ${optsHtml}${sol}
     </article>`;
   }
@@ -820,7 +881,9 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const f = S.ui.filters;
     const list = filteredPool(ch.id);
     const shown = list.slice(0, S.ui.shown);
-    const years = S.source === 'tb' ? [] : Array.from(new Set(sub.questions.filter(q => q.chapter_id === ch.id).map(q => q.year))).sort((a, b) => yearKey(b) - yearKey(a));
+    const yq = new Map();
+    if (S.source !== 'tb') for (const q of sub.questions) if (q.chapter_id === ch.id && !yq.has(q.year)) yq.set(q.year, q);
+    const years = Array.from(yq.keys()).sort((a, b) => cmpNewest(yq.get(a), yq.get(b)));
     const secOpts = sections().map(s => `<option value="${esc(s[0])}" ${f.section === s[0] ? 'selected' : ''}>${esc(secInfo(s[0]).name)}</option>`).join('');
     const yearOpts = years.map(y => `<option value="${esc(y)}" ${f.year === y ? 'selected' : ''}>${esc(y)}</option>`).join('');
     const allSel = shown.length && shown.every(e => isSelected(e.q.uid));
@@ -862,7 +925,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         const src = it.src === 'pyq' ? esc(q.year || 'PYQ') : 'Textbook';
         html += `<div class="pg-sel ${mathCls}">
           <div class="pg-sel-body"><div class="pg-sel-meta"><span class="tag">${src}</span><span class="tag">${esc(chapterName(q.chapter_id))}</span></div>
-          <div class="q-prompt">${q.prompt_html || '<p>' + esc(q.prompt_text) + '</p>'}</div></div>
+          <div class="q-prompt">${wantHtml(q) ? SKEL : q.prompt_html || '<p>' + esc(q.prompt_text) + '</p>'}</div></div>
           <div class="pg-sel-act">${marksSel(it, i)}
             <div class="pg-sel-btns"><button class="btn sm" title="Move up" onclick="PaperGen.move(${i},-1)">↑</button><button class="btn sm" title="Move down" onclick="PaperGen.move(${i},1)">↓</button><button class="btn sm pg-del" title="Remove" onclick="PaperGen.remove(${i})">✕</button></div>
           </div>
@@ -885,19 +948,20 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     for (const s of sections()) {
       const hint = String(s[2] || '');
       let n = (hint.match(/of\s+(\d+)/i) || [])[1] || (hint.match(/^(\d+)/) || [])[1] || (hint.match(/(\d+)\s*(?:Compulsory|×)/i) || [])[1];
-      out[s[0]] = Math.min(20, parseInt(n, 10) || 4);
+      out[s[0]] = Math.min(isCet() ? MAX_QS : 20, parseInt(n, 10) || 4);
     }
     return out;
   }
   function chapterTestBlueprint() {
     const out = {};
-    const def = { mcq: 5, vsa: 5, sa2: 5, sa3: 3, la4: 2, mcq_g: 5, coding: 1, ext: 1, app: 1, ws: 2, novel: 3 };
+    const def = { mcq: isCet() ? 25 : 5, vsa: 5, sa2: 5, sa3: 3, la4: 2, mcq_g: 5, coding: 1, ext: 1, app: 1, ws: 2, novel: 3 };
     for (const s of sections()) out[s[0]] = def[s[0]] != null ? def[s[0]] : 3;
     return out;
   }
   function ensureRandomCfg() {
     if (!randomCfg || randomCfg.sid !== S.sid || randomCfg.subj !== S.subj) {
-      randomCfg = { sid: S.sid, subj: S.subj, chapters: new Set(app().stream.subjects[S.subj].meta.map(m => m.id)), counts: chapterTestBlueprint(), preset: 'chapter' };
+      const cet = isCet();
+      randomCfg = { sid: S.sid, subj: S.subj, chapters: new Set(app().stream.subjects[S.subj].meta.map(m => m.id)), counts: cet ? boardBlueprint() : chapterTestBlueprint(), preset: cet ? 'board' : 'chapter' };
     }
     return randomCfg;
   }
@@ -955,7 +1019,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         </div>
         <div class="pg-group"><div class="pg-group-t">Test details</div>
           ${field('Test Name', `<input type="text" placeholder="e.g. Unit Test 1 — Rotational Dynamics" value="${esc(p.testName)}" oninput="PaperGen.set('testName',this.value)">`)}
-          ${field('Standard', `<select onchange="PaperGen.set('std',this.value)">${['XII', 'XI', 'X', 'IX', ''].map(s => `<option value="${s}" ${p.std === s ? 'selected' : ''}>${s || '— hide —'}</option>`).join('')}</select>`)}
+          ${isCet() ? '' : field('Standard', `<select onchange="PaperGen.set('std',this.value)">${['XII', 'XI', 'X', 'IX', ''].map(s => `<option value="${s}" ${p.std === s ? 'selected' : ''}>${s || '— hide —'}</option>`).join('')}</select>`)}
           ${field('Subject', `<input type="text" value="${esc(p.subjectLabel)}" oninput="PaperGen.set('subjectLabel',this.value)">`)}
           ${field('Date', `<input type="date" value="${esc(p.date)}" onchange="PaperGen.set('date',this.value)">`)}
           ${field('Time', `<input type="text" placeholder="3 Hours" value="${esc(p.duration)}" oninput="PaperGen.set('duration',this.value)">`)}
@@ -966,7 +1030,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
           ${field('Number Start', `<select onchange="PaperGen.set('numStart',this.value)">${Array.from({ length: 30 }, (_, i) => i + 1).map(n => `<option ${Number(p.numStart) === n ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}
           ${field('Paper Set', `<div class="pg-sets">${[1, 2, 3, 4].map(n => `<button class="pg-set ${Number(p.paperSet) === n ? 'active' : ''}" onclick="PaperGen.set('paperSet',${n})">${String.fromCharCode(64 + n)}</button>`).join('')}</div><div class="pg-hint">Set A keeps your order. Sets B–D shuffle questions inside each section${p.shuffleOpts ? ' and MCQ options' : ''}.</div>`)}
           <div class="pg-checks">
-            ${check('groupSections', p.groupSections, 'Board sections (A/B/C/D)')}
+            ${isCet() ? '' : check('groupSections', p.groupSections, 'Board sections (A/B/C/D)')}
             ${check('twoCol', p.twoCol, '2 Column')}
             ${check('hideMarks', p.hideMarks, 'Hide marks')}
             ${check('shuffleOpts', p.shuffleOpts, 'Shuffle MCQ options (Sets B–D)')}
@@ -1078,12 +1142,15 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
 
   const PaperGen = {
     render,
+    refresh() { rerender(); },
     go(step) {
       if (step !== 'select' && !S.items.length) { toast('Select at least one question first.', 'err'); return; }
       if (step === 'settings' && !S.paper.testName) {
         const st = app().stream;
         const chs = new Set(S.items.map(i => (lookup(i.uid) || {}).q).filter(Boolean).map(q => q.chapter_id));
-        S.paper.testName = chs.size === 1 ? chapterName(Array.from(chs)[0]).replace(/^\d+\.\s*/, '') + ' — Test' : (subjectTitle(st, S.subj) + ' Test');
+        S.paper.testName = isCet() ? 'MHT CET Practice Paper — ' + (st.name || subjectTitle(st, S.subj))
+          : chs.size === 1 ? chapterName(Array.from(chs)[0]).replace(/^\d+\.\s*/, '') + ' — Test'
+            : subjectTitle(st, S.subj) + ' Test';
       }
       S.ui.step = step;
       persistDraft();
@@ -1155,7 +1222,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     remove(i) { S.items.splice(i, 1); persistDraft(); rerender(); },
 
     toggleRandom() { S.ui.randomOpen = !S.ui.randomOpen; rerender(); },
-    rndCount(k, v) { ensureRandomCfg().counts[k] = Math.max(0, Math.min(60, parseInt(v, 10) || 0)); },
+    rndCount(k, v) { ensureRandomCfg().counts[k] = Math.max(0, Math.min(isCet() ? MAX_QS : 60, parseInt(v, 10) || 0)); },
     rndCh(id, on) { const c = ensureRandomCfg(); if (on) c.chapters.add(id); else c.chapters.delete(id); },
     rndAll(on) { const c = ensureRandomCfg(); c.chapters = new Set(on ? app().stream.subjects[S.subj].meta.map(m => m.id) : []); rerender(); },
     rndPreset(p) { const c = ensureRandomCfg(); c.preset = p; c.counts = p === 'board' ? boardBlueprint() : chapterTestBlueprint(); rerender(); },
@@ -1175,7 +1242,9 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         let got = 0;
         for (const e of cand) {
           if (got >= want || items.length >= MAX_QS) break;
-          const key = String(e.q.prompt_text || e.q.uid).toLowerCase().replace(/\s+/g, ' ').slice(0, 160);
+          // Math-only stems all read "[math]" as text, so dedupe those by id instead.
+          const txt = String(e.q.prompt_text || '');
+          const key = !txt || txt.includes('[math]') ? 'uid:' + e.q.uid : txt.toLowerCase().replace(/\s+/g, ' ').slice(0, 160);
           if (seenText.has(key)) continue;
           seenText.add(key);
           items.push({ uid: e.q.uid, src: e.src, marks: e.marks, sec: e.sec });

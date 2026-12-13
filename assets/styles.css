@@ -2103,3 +2103,11 @@ body.light .skel-block {
 .board-switch { display: flex; justify-content: center; margin: 8px 0 18px; }
 /* Keep two-word stream codes (e.g. "SCI 10") on one line */
 .stream-pill { white-space: nowrap; }
+
+/* MHT CET: math is pre-rendered MathJax SVG from ExamSIDE whose paint attributes were stripped
+   to save space; glyph paths come from data/mhtcet/glyphs.svg (injected once). */
+mjx-container > svg { fill: currentColor; stroke: currentColor; stroke-width: 0; }
+.cet-html p { margin: 0 0 6px; }
+.cet-html p:last-child { margin-bottom: 0; }
+.cet-html table { border-collapse: collapse; margin: 6px 0; }
+.cet-html td, .cet-html th { border: 1px solid var(--line, rgba(127,127,127,.35)); padding: 3px 8px; }

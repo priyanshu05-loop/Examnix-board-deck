@@ -88,7 +88,43 @@
       explain: 'Joule’s law: <i>H</i> = <i>I</i>&sup2;<i>Rt</i> = 1&sup2; × 100 × 10 = 1000 J.'
     }
   ];
-  function heroSamples() { return homeBoard === 'ssc' && HERO_SAMPLES_SSC.length ? HERO_SAMPLES_SSC : HERO_SAMPLES; }
+  // Hero sample MCQs for the MHT CET tab.
+  const HERO_SAMPLES_CET = [
+    {
+      id: 'mhtcet-chem',
+      tab: 'Chemistry',
+      tag: '2024 · 16 May · Morning · 1M',
+      isMath: false,
+      prompt: 'Calculate the pH of 0.01 M sulphuric acid.',
+      options: ['1.699', '2.00', '0.699', '3.398'],
+      correct: 0,
+      explain: 'H<sub>2</sub>SO<sub>4</sub> gives 2 H<sup>+</sup>: [H<sup>+</sup>] = 0.02 M, so pH = −log(0.02) = 2 − 0.301 = 1.699.'
+    },
+    {
+      id: 'mhtcet-math',
+      tab: 'Maths',
+      tag: 'MHT CET · Probability · 2M',
+      isMath: false,
+      prompt: 'A box has 15 green and 10 yellow balls. 10 balls are drawn one by one with replacement. The variance of the number of green balls drawn is:',
+      options: ['2.4', '6', '3.6', '4'],
+      correct: 0,
+      explain: 'Binomial with <i>n</i> = 10, <i>p</i> = 15/25 = 0.6, <i>q</i> = 0.4: variance = <i>npq</i> = 10 × 0.6 × 0.4 = 2.4.'
+    },
+    {
+      id: 'mhtcet-phy',
+      tab: 'Physics',
+      tag: 'MHT CET · Work &amp; Energy · 1M',
+      isMath: false,
+      prompt: 'A body of mass 2 kg moves with a speed of 3 m/s. Its kinetic energy is:',
+      options: ['3 J', '6 J', '9 J', '18 J'],
+      correct: 2,
+      explain: '<i>K</i> = &frac12;<i>mv</i>&sup2; = &frac12; × 2 × 3&sup2; = 9 J.'
+    }
+  ];
+  function heroSamples() {
+    if (homeBoard === 'cet') return HERO_SAMPLES_CET;
+    return homeBoard === 'ssc' && HERO_SAMPLES_SSC.length ? HERO_SAMPLES_SSC : HERO_SAMPLES;
+  }
 
   let MANIFEST = null;
   const STREAM_CACHE = {};
@@ -271,7 +307,8 @@
   // Interactive hero demo state
   let heroTabIdx = 0;
   const HOME_BOARD_KEY = 'boarddeck_home_board';
-  let homeBoard = (() => { try { return localStorage.getItem(HOME_BOARD_KEY) === 'ssc' ? 'ssc' : 'hsc'; } catch (e) { return 'hsc'; } })();
+  const HOME_BOARDS = ['hsc', 'ssc', 'cet'];
+  let homeBoard = (() => { try { const b = localStorage.getItem(HOME_BOARD_KEY); return HOME_BOARDS.includes(b) ? b : 'hsc'; } catch (e) { return 'hsc'; } })();
   let heroDemoAnswer = null;
 
   // Cloud Sync UI state
@@ -436,6 +473,8 @@
     if (streamId === 'phy' || streamId === 'chem') return { marks: '70M · 3h 00m', secs: 10800 };
     if (streamId === 'math' || streamId === 'eng') return { marks: '80M · 3h 00m', secs: 10800 };
     if (isSscStream(streamId)) return { marks: '40M · 2h 00m', secs: 7200 };
+    // MHT CET: Physics + Chemistry share 90 min (45 each, 1M per Q); Mathematics 90 min (2M per Q).
+    if (isCetStream(streamId)) return streamId === 'mhtcet-math' ? { marks: '100M · 1h 30m', secs: 5400 } : { marks: '50M · 0h 45m', secs: 2700 };
     return { marks: '50M · 3h 00m', secs: 10800 };
   }
 
@@ -447,10 +486,14 @@
         const m = q.year.match(/\d{4}/);
         const yr = m ? parseInt(m[0], 10) : 0;
         const term = q.year.includes('July') ? 1 : 2;
-        seen.set(q.year, { year: q.year, sort: yr * 10 + term, url: q.paper_url });
+        // Shift-wise papers (MHT CET) sort by exam date, evening after morning.
+        const sort = q.paper_date
+          ? q.paper_date + (/evening/i.test(q.year) ? 'b' : 'a')
+          : String(yr * 10 + term).padStart(6, '0');
+        seen.set(q.year, { year: q.year, sort, url: q.paper_url });
       }
     }
-    return Array.from(seen.values()).sort((a, b) => b.sort - a.sort);
+    return Array.from(seen.values()).sort((a, b) => (a.sort < b.sort ? 1 : a.sort > b.sort ? -1 : 0));
   }
 
   function getFilteredQuestions(subjKey, chId) {
@@ -471,7 +514,7 @@
       list = list.filter(q =>
         (q.prompt_text || '').toLowerCase().includes(s) ||
         (q.year || '').toLowerCase().includes(s) ||
-        (q.q_num || '').toLowerCase().includes(s) ||
+        String(q.q_num || '').toLowerCase().includes(s) ||
         (q.options || []).some(o => o.toLowerCase().includes(s))
       );
     }
@@ -522,7 +565,96 @@
     const data = await resp.json();
     STREAM_CACHE[streamId] = data;
     ACTIVE_STREAM = data;
+    if (data.glyphsUrl) ensureGlyphs(data.glyphsUrl);
     return data;
+  }
+
+  // ── Sharded question HTML (MHT CET) ──
+  // Streams with `htmlShards` keep only text in data/<id>.json. The question, option and solution
+  // HTML (pre-rendered MathJax SVG) lives in small files named by each question's `html_shard`,
+  // fetched the first time a card needs them and merged into the question objects.
+  const HTML_SHARDS = {};          // shard url -> Promise<{uid: {prompt_html, options_html, solution_html}}>
+  const HTML_WAITING = new Set();  // shard urls a rendered card is waiting for
+  let htmlRerenderTimer = null;
+  const GLYPHS_LOADED = {};
+
+  function questionNeedsHtml(q) {
+    return !!(q && q.html_shard && !q._html_ready);
+  }
+
+  function loadShard(url) {
+    if (!HTML_SHARDS[url]) {
+      HTML_SHARDS[url] = fetch(url)
+        .then(r => { if (!r.ok) throw new Error('shard ' + r.status); return r.json(); })
+        .catch(err => { delete HTML_SHARDS[url]; throw err; });
+    }
+    return HTML_SHARDS[url];
+  }
+
+  // Resolves once every question in `list` has its HTML (or its shard failed to load).
+  function ensureQuestionHtml(list) {
+    const questions = list || [];
+    const glyphs = ACTIVE_STREAM && ACTIVE_STREAM.glyphsUrl && questions.some(q => q && q.html_shard)
+      ? ensureGlyphs(ACTIVE_STREAM.glyphsUrl)
+      : Promise.resolve();
+    const need = questions.filter(questionNeedsHtml);
+    const urls = Array.from(new Set(need.map(q => q.html_shard)));
+    const shards = urls.map(url => loadShard(url).then(chunk => {
+      for (const q of need) {
+        if (q.html_shard !== url) continue;
+        const h = chunk[q.uid];
+        if (!h || !h.prompt_html) throw new Error('Question markup missing from ' + url);
+        q.prompt_html = h.prompt_html;
+        q.options_html = h.options_html || [];
+        q.solution_html = h.solution_html || '';
+        q._html_ready = true;
+      }
+    }).catch(() => {
+      for (const q of need) if (q.html_shard === url) q._html_ready = true;  // fall back to text
+      showToast('Question markup failed to load; displaying text-only fallback.', 'err');
+    }));
+    return Promise.all([glyphs, ...shards]).then(() => undefined);
+  }
+
+  // Called while rendering a card whose HTML is not loaded yet: load it, then redraw the view once.
+  function requestQuestionHtml(q) {
+    if (HTML_WAITING.has(q.html_shard)) return;
+    HTML_WAITING.add(q.html_shard);
+    const sid = routeStream;
+    ensureQuestionHtml((ACTIVE_STREAM ? getStreamAllQs(ACTIVE_STREAM) : []).filter(x => x.html_shard === q.html_shard))
+      .then(() => {
+        HTML_WAITING.delete(q.html_shard);
+        clearTimeout(htmlRerenderTimer);
+        htmlRerenderTimer = setTimeout(() => {
+          if (routeStream !== sid || view === 'home') return;
+          const y = window.scrollY;
+          if (view === 'chapter' && window.renderChapterBody) window.renderChapterBody();
+          else if (view === 'paper') { if (window.PaperGen && window.PaperGen.refresh) window.PaperGen.refresh(); }
+          else render();
+          window.scrollTo({ top: y, behavior: 'instant' });
+        }, 40);
+      });
+  }
+
+  // The SVG math points at shared glyph paths (<use href="#MJX-…">); add them to the page once.
+  function ensureGlyphs(url) {
+    if (GLYPHS_LOADED[url]) return GLYPHS_LOADED[url];
+    GLYPHS_LOADED[url] = fetch(url).then(r => {
+      if (!r.ok) throw new Error('glyph sprite ' + r.status);
+      return r.text();
+    }).then(svg => {
+      if (!svg) throw new Error('glyph sprite is empty');
+      const holder = document.createElement('div');
+      holder.className = 'mjx-glyphs';
+      holder.setAttribute('aria-hidden', 'true');
+      holder.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+      holder.innerHTML = svg;
+      document.body.insertBefore(holder, document.body.firstChild);
+    }).catch(() => {
+      delete GLYPHS_LOADED[url];
+      showToast('MHT CET math glyphs failed to load; printed equations may be incomplete.', 'err');
+    });
+    return GLYPHS_LOADED[url];
   }
 
   function getStreamManifest(streamId) {
@@ -534,7 +666,12 @@
     const meta = getStreamManifest(streamId);
     return !!(meta && meta.group === 'ssc');
   }
-  function boardLabel(streamId) { return isSscStream(streamId) ? 'SSC' : 'HSC'; }
+  // MHT CET (PCM entrance) streams scraped from ExamSIDE.
+  function isCetStream(streamId) {
+    const meta = getStreamManifest(streamId);
+    return !!(meta && meta.group === 'mhtcet');
+  }
+  function boardLabel(streamId) { return isCetStream(streamId) ? 'MHT CET' : isSscStream(streamId) ? 'SSC' : 'HSC'; }
   // An SSC stream without board papers yet only has textbook views.
   function isTextbookOnly(streamId) {
     const meta = getStreamManifest(streamId);
@@ -823,9 +960,11 @@
     const core = MANIFEST.streams.filter(s => s.group === 'core');
     const elective = MANIFEST.streams.filter(s => s.group === 'elective');
     const sscStreams = MANIFEST.streams.filter(s => s.group === 'ssc');
-    const hscStreams = MANIFEST.streams.filter(s => s.group !== 'ssc');
+    const cetStreams = MANIFEST.streams.filter(s => s.group === 'mhtcet');
+    const hscStreams = MANIFEST.streams.filter(s => s.group !== 'ssc' && s.group !== 'mhtcet');
     const ssc = homeBoard === 'ssc';
-    const boardStreams = ssc ? sscStreams : hscStreams;
+    const cet = homeBoard === 'cet';
+    const boardStreams = cet ? cetStreams : ssc ? sscStreams : hscStreams;
     const totalQs = boardStreams.reduce((acc, s) => acc + s.questionCount, 0);
 
     let resumeHtml = '';
@@ -917,6 +1056,7 @@
           <div class="seg-ind"></div>
           <button class="seg-tab" role="tab" aria-selected="${homeBoard === 'hsc'}" onclick="setHomeBoard('hsc')">HSC · Class 12</button>
           <button class="seg-tab" role="tab" aria-selected="${homeBoard === 'ssc'}" onclick="setHomeBoard('ssc')">SSC · Class 10</button>
+          ${cetStreams.length ? `<button class="seg-tab" role="tab" aria-selected="${cet}" onclick="setHomeBoard('cet')">MHT CET · PCM</button>` : ''}
         </div>
       </div>`;
 
@@ -944,6 +1084,16 @@
           </div>
           <div class="subject-grid">
             ${sscStreams.map(renderSscCard).join('')}
+          </div>`;
+
+    const cetPapers = Math.max(0, ...cetStreams.map(s => s.papersCount || 0));
+    const cetGroups = `
+          <div class="group-head">
+            <h2>MHT CET · Physics, Chemistry &amp; Mathematics</h2>
+            <span>${cetPapers} shift papers ${escapeHtml((cetStreams[0] && cetStreams[0].yearRange) || '')} · answer keys &amp; full solutions (source: ExamSIDE)</span>
+          </div>
+          <div class="subject-grid">
+            ${cetStreams.map(renderStreamCard).join('')}
           </div>`;
 
     function buildHeroDemoInner() {
@@ -996,7 +1146,7 @@
           <div class="home-brand">
             <span class="brand-dot"></span>
             <span class="home-brand-title">Examnix-Boarddeck</span>
-            <span class="tag mono">${homeBoard === 'ssc' ? 'SSC 10' : 'HSC 12'}</span>
+            <span class="tag mono">${cet ? 'MHT CET' : ssc ? 'SSC 10' : 'HSC 12'}</span>
           </div>
           <div class="home-header-actions">
             <button class="btn sm" onclick="openCmdModal()" aria-label="Search subjects or chapters">${ICONS.search} <span class="hide-xs">Jump</span> <span class="kbd">Ctrl+K</span></button>
@@ -1047,22 +1197,24 @@
             <div class="home-hero">
               <div class="hero-eyebrow" data-enter="1">
                 <span class="dot"></span>
-                <span>${ssc ? 'Maharashtra SSC · Class 10 Maths &amp; Science' : 'Maharashtra HSC · Class 12 Science &amp; Bifocal'}</span>
+                <span>${cet ? 'MHT CET · PCM Entrance' : ssc ? 'Maharashtra SSC · Class 10 Maths &amp; Science' : 'Maharashtra HSC · Class 12 Science &amp; Bifocal'}</span>
               </div>
-              <h1 data-enter="2">${ssc ? 'SSC boards, engineered to the mark.' : 'HSC boards, engineered to the mark.'}</h1>
-              <p data-enter="3">${ssc
+              <h1 data-enter="2">${cet ? 'MHT CET, every shift, mapped.' : ssc ? 'SSC boards, engineered to the mark.' : 'HSC boards, engineered to the mark.'}</h1>
+              <p data-enter="3">${cet
+                ? `Every ${escapeHtml((cetStreams[0] && cetStreams[0].yearRange) || '')} MHT CET shift, chapter-mapped with answer keys and full solutions. Drill by chapter, sit a shift as a timed mock, or generate your own paper.`
+                : ssc
                 ? 'Chapter-mapped 2020–2026 board PYQs, Balbharati textbook solutions, and 2-hour 40-mark mocks for Algebra, Geometry and Science Part 1 &amp; 2.'
                 : `Chapter-mapped PYQs, verified repeat patterns, and 3-hour timed mocks across ${hscStreams.length} isolated exam streams.`}</p>
               <div class="hero-cta-row" data-enter="4">
                 <button class="btn primary" onclick="document.getElementById('subjectsDirectory')?.scrollIntoView({behavior:'smooth'})">Explore Subjects ${ICONS.arrow}</button>
-                <button class="btn" onclick="setHomeBoard('${ssc ? 'hsc' : 'ssc'}', true)">${ssc ? 'HSC Class 12' : 'SSC Class 10'}</button>
+                <button class="btn" onclick="setHomeBoard('${ssc || cet ? 'hsc' : 'ssc'}', true)">${ssc || cet ? 'HSC Class 12' : 'SSC Class 10'}</button>
                 <button class="btn" onclick="openSyncModal()">${ICONS.cloud} ${syncStatus.user ? 'Cloud Synced' : 'Sign In & Sync'}</button>
               </div>
               <div class="hero-proof" data-enter="5">
-                <div><div class="hero-proof-val mono">${totalQs.toLocaleString()}</div><div class="hero-proof-lbl">Board questions</div></div>
-                <div><div class="hero-proof-val mono">${ssc ? '4' : '6'}</div><div class="hero-proof-lbl">${ssc ? 'Board papers' : 'Exam streams'}</div></div>
+                <div><div class="hero-proof-val mono">${totalQs.toLocaleString()}</div><div class="hero-proof-lbl">${cet ? 'CET questions' : 'Board questions'}</div></div>
+                <div><div class="hero-proof-val mono">${cet ? cetPapers : ssc ? '4' : '6'}</div><div class="hero-proof-lbl">${cet ? 'Shift papers' : ssc ? 'Board papers' : 'Exam streams'}</div></div>
                 <div><div class="hero-proof-val mono">${repeatTotal.toLocaleString()}</div><div class="hero-proof-lbl">Repeat flags</div></div>
-                <div><div class="hero-proof-val mono">${ssc ? '2020–26' : '2015–26'}</div><div class="hero-proof-lbl">Official papers</div></div>
+                <div><div class="hero-proof-val mono">${cet ? '2020–26' : ssc ? '2020–26' : '2015–26'}</div><div class="hero-proof-lbl">${cet ? 'All shifts' : 'Official papers'}</div></div>
               </div>
             </div>
 
@@ -1087,7 +1239,7 @@
                   </div>
                   <div>
                     <div class="bento-big mono">${repeatPct}%</div>
-                    <div class="bento-sub">${totalQs.toLocaleString()} archived MSBSHSE PYQs</div>
+                    <div class="bento-sub">${totalQs.toLocaleString()} archived ${cet ? 'MHT CET' : 'MSBSHSE'} PYQs</div>
                   </div>
                   <div class="bento-bars">
                     ${boardStreams.map((st) => {
@@ -1116,7 +1268,7 @@
                       <div class="gauge-val mono">${masteredPct}%</div>
                     </div>
                     <div class="gauge-meta">
-                      ${ssc ? sscStreams.map(st => `<div class="gauge-row"><span>${escapeHtml(st.name)}</span><strong class="mono">${st.questionCount}</strong></div>`).join('') : `
+                      ${ssc || cet ? boardStreams.map(st => `<div class="gauge-row"><span>${escapeHtml(st.name)}</span><strong class="mono">${st.questionCount}</strong></div>`).join('') : `
                       <div class="gauge-row"><span>Core PCMB+Eng</span><strong class="mono">${coreQCount}</strong></div>
                       <div class="gauge-row"><span>Bifocal CS/EL</span><strong class="mono">${elecQCount}</strong></div>`}
                     </div>
@@ -1139,7 +1291,7 @@
         <section class="subjects-section" id="subjectsDirectory">
           ${resumeHtml}
           ${boardTabs}
-          ${homeBoard === 'ssc' ? sscGroups : hscGroups}
+          ${cet ? cetGroups : ssc ? sscGroups : hscGroups}
         </section>
       </div>
     `;
@@ -1156,7 +1308,7 @@
   }
 
   window.setHomeBoard = function (b, scroll) {
-    const next = b === 'ssc' ? 'ssc' : 'hsc';
+    const next = HOME_BOARDS.includes(b) ? b : 'hsc';
     if (next !== homeBoard) { heroTabIdx = 0; heroDemoAnswer = null; }
     homeBoard = next;
     try { localStorage.setItem(HOME_BOARD_KEY, homeBoard); } catch (e) { /* storage unavailable */ }
@@ -1208,6 +1360,32 @@
     const mcqDone = mcqs.filter(q => state.attempts[q.uid] !== undefined);
     const mcqOk = mcqDone.filter(q => state.attempts[q.uid] === q.correct_idx).length;
     const pct = total ? Math.round(100 * mastered / total) : 0;
+    const cet = isCetStream(routeStream);
+
+    // MHT CET: shifts and questions per year, newest first.
+    let yearStrip = '';
+    if (cet) {
+      const byYear = new Map();
+      for (const q of allQ) {
+        const y = (q.paper_date || q.year || '').slice(0, 4);
+        if (!byYear.has(y)) byYear.set(y, { papers: new Set(), qs: 0, done: 0 });
+        const e = byYear.get(y);
+        e.papers.add(q.year);
+        e.qs += 1;
+        if (state.mastery[q.uid] === 'mastered') e.done += 1;
+      }
+      const cells = Array.from(byYear.entries()).sort((a, b) => b[0].localeCompare(a[0])).map(([y, e]) => `
+        <div class="stat-card" style="cursor:pointer;" onclick="navTo('mock')" title="Open the ${escapeHtml(y)} shifts as mock papers">
+          <div class="stat-label">${escapeHtml(y)}</div>
+          <div class="stat-val">${e.papers.size} <span style="font-size:13px;color:var(--muted);font-weight:400;">shifts</span></div>
+          <div class="stat-sub">${e.qs} Qs · ${e.done} mastered</div>
+        </div>`).join('');
+      yearStrip = `
+        <div class="panel">
+          <h3>Shifts by Year</h3>
+          <div class="stat-row" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));margin:0;">${cells}</div>
+        </div>`;
+    }
 
     let tablesHtml = '';
     for (const sk of Object.keys(ACTIVE_STREAM.subjects)) {
@@ -1234,10 +1412,10 @@
       }
       tablesHtml += `
         <div class="panel">
-          <h3>${escapeHtml(sub.title)} — Chapters &amp; Board Weightage</h3>
+          <h3>${escapeHtml(sub.title)} — Chapters &amp; ${cet ? 'Shift' : 'Board'} Weightage</h3>
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>Chapter / Scoring ROI</th><th>Board Marks</th><th>PYQs (Repeats)</th><th>Progress</th></tr></thead>
+              <thead><tr><th>Chapter / Scoring ROI</th><th>${cet ? 'Avg per Shift' : 'Board Marks'}</th><th>PYQs (Repeats)</th><th>Progress</th></tr></thead>
               <tbody>${rows}</tbody>
             </table>
           </div>
@@ -1266,12 +1444,13 @@
             <button class="btn sm sidebar-expand-btn" onclick="toggleSidebarCollapse()" title="Expand sidebar">${ICONS.sidebar}</button>
             <div>
               <h1 class="page-title">${escapeHtml(ACTIVE_STREAM.name)} Workspace</h1>
-              <div class="page-meta">${total} questions · ${ACTIVE_STREAM.papersCount} official papers (${escapeHtml(ACTIVE_STREAM.yearRange)}) · ${repeated} repeat flags</div>
+              <div class="page-meta">${total} questions · ${ACTIVE_STREAM.papersCount} ${cet ? 'MHT CET shift papers' : 'official papers'} (${escapeHtml(ACTIVE_STREAM.yearRange)}) · ${repeated} repeat flags</div>
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             ${quickBtns}
             <button class="btn" onclick="navTo('mock')">Mock Paper</button>
+            ${cet ? `<button class="btn" onclick="navTo('paper')">${ICONS.download} Generate Paper</button>` : ''}
           </div>
         </div>
 
@@ -1282,8 +1461,10 @@
           <div class="stat-card"><div class="stat-label">Review Queue</div><div class="stat-val">${review}</div><div class="stat-sub">${Object.keys(state.notes).filter(id => id.startsWith(routeStream)).length} personal notes</div></div>
         </div>
 
+        ${yearStrip}
+
         <div class="panel">
-          <h3>Paper Slot Strategy (Weightage Tilt)</h3>
+          <h3>${cet ? 'Shift Strategy (Weightage Tilt)' : 'Paper Slot Strategy (Weightage Tilt)'}</h3>
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>Slot</th><th>Distribution</th><th>Prep Shortcut</th></tr></thead>
@@ -1321,8 +1502,13 @@
 
   function renderQuestionCard(q, idx, totalInList, isMock, opts) {
     const isTextbook = !!(opts && opts.textbook);
-    const keyLabel = isTextbook ? 'textbook key' : 'official key';
-    const solLabel = isTextbook ? 'Textbook Solution' : 'Board Solution';
+    const cet = isCetStream(routeStream);
+    const keyLabel = isTextbook ? 'textbook key' : cet ? 'answer key' : 'official key';
+    const solLabel = isTextbook ? 'Textbook Solution' : cet ? 'Solution' : 'Board Solution';
+    const keyWord = isTextbook ? 'Textbook' : cet ? 'Answer' : 'Official';
+    // Sharded HTML not loaded yet: show placeholders and fetch it (the view redraws when it lands).
+    const htmlPending = questionNeedsHtml(q);
+    if (htmlPending) requestQuestionHtml(q);
     const uid = q.uid;
     const mast = isMock ? '' : (state.mastery[uid] || '');
     const cardCls = ['q-card'];
@@ -1339,7 +1525,8 @@
     let mcqHtml = '';
     if (q.is_mcq && q.options && q.options.length > 0) {
       const opts = q.options.map((o, oi) => {
-        const optBody = (q.options_html && q.options_html[oi]) ? q.options_html[oi] : escapeHtml(o);
+        const optBody = htmlPending ? '<span class="skel-block" style="display:inline-block;width:60%;height:14px;"></span>'
+          : (q.options_html && q.options_html[oi]) ? q.options_html[oi] : escapeHtml(o);
         let cls = 'mcq-opt';
         if (att !== undefined) {
           if (q.correct_idx >= 0) {
@@ -1357,7 +1544,7 @@
         if (q.correct_idx >= 0) {
           fb = att === q.correct_idx
             ? `<div class="mcq-feedback ok">Correct — Option ${q.correct_idx + 1} matches ${keyLabel}.</div>`
-            : `<div class="mcq-feedback bad">Incorrect — ${isTextbook ? 'Textbook' : 'Official'} key is Option ${q.correct_idx + 1}. Marked for review.</div>`;
+            : `<div class="mcq-feedback bad">Incorrect — ${keyWord} key is Option ${q.correct_idx + 1}. Marked for review.</div>`;
         } else {
           fb = `<div class="mcq-feedback">Option ${att + 1} selected. Open full solution below to verify.</div>`;
         }
@@ -1405,7 +1592,9 @@
           </div>
           ${confHtml}
         </div>
-        <div class="q-prompt">${q.prompt_html || `<p>${escapeHtml(q.prompt_text)}</p>`}</div>
+        <div class="q-prompt">${htmlPending
+          ? `<div class="skel-block" style="width:92%;height:14px;margin-bottom:8px;"></div><div class="skel-block" style="width:64%;height:14px;"></div>`
+          : (q.prompt_html || `<p>${escapeHtml(q.prompt_text)}</p>`)}</div>
         ${mcqHtml}
         ${notePreview}
         ${noteEditor}
@@ -1420,7 +1609,7 @@
         </div>
         <div class="sol-box ${isRev ? '' : 'hidden'}">
           <div class="sol-label">${q.correct_idx >= 0 ? 'Option ' + (q.correct_idx + 1) + ' · Solution' : solLabel}</div>
-          ${q.solution_html || `<p>No inline solution cached. Check the source link.</p>`}
+          ${htmlPending ? '<p style="color:var(--muted);">Loading solution…</p>' : (q.solution_html || `<p>No inline solution cached. Check the source link.</p>`)}
         </div>
       </article>
     `;
@@ -1639,7 +1828,7 @@
       list = list.filter(q =>
         (q.prompt_text || '').toLowerCase().includes(s) ||
         (q.exercise || '').toLowerCase().includes(s) ||
-        (q.q_num || '').toLowerCase().includes(s) ||
+        String(q.q_num || '').toLowerCase().includes(s) ||
         (q.options || []).some(o => String(o).toLowerCase().includes(s))
       );
     }
@@ -1748,7 +1937,7 @@
         <td><strong>${escapeHtml(r.paper)}</strong></td>
         <td class="mono">${escapeHtml(r.year)}</td>
         <td style="color:var(--ink-2);">${escapeHtml(r.format)}</td>
-        <td><a class="btn sm" href="${escapeHtml(r.url)}" target="_blank" rel="noopener">Open Source</a></td>
+        <td style="white-space:nowrap;"><a class="btn sm" href="${escapeHtml(r.url)}" target="_blank" rel="noopener">Open Source</a>${r.pdf ? ` <a class="btn sm" href="${escapeHtml(r.pdf)}" target="_blank" rel="noopener">PDF + Key</a>` : ''}</td>
       </tr>
     `).join('');
 
@@ -1850,7 +2039,11 @@
     streamHasTextbook,
     getTextbookQs,
     ensureTextbookLoaded,
-    textbookReady: (sid) => !!TEXTBOOK_CACHE[sid]
+    textbookReady: (sid) => !!TEXTBOOK_CACHE[sid],
+    isCetStream,
+    getMockConfig,
+    ensureQuestionHtml,
+    questionNeedsHtml
   };
 
   // User Actions
