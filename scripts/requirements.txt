@@ -1,1 +1,2 @@
 pypdf>=4.0  # scrape-mhtcet.py: reads the answer key from each paper PDF
+anthropic>=0.70  # translate-hindi.py: Claude Message Batches API

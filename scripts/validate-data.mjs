@@ -173,9 +173,31 @@ for (const stream of manifest.streams) {
   totalTextbook += tb.questions.length;
 }
 
+// Optional Hindi translations (scripts/translate-hindi.py): uid → { p, o?, s? }.
+let totalHindi = 0;
+for (const stream of manifest.streams) {
+  if (!stream.hindiUrl) continue;
+  const hiFile = path.join(root, stream.hindiUrl);
+  if (!fs.existsSync(hiFile)) throw new Error(`Missing Hindi dataset file: ${stream.hindiUrl}`);
+  const hi = JSON.parse(fs.readFileSync(hiFile, 'utf8'));
+  if (!hi || typeof hi !== 'object' || Array.isArray(hi)) throw new Error(`${stream.hindiUrl}: must be an object keyed by uid`);
+  for (const [uid, t] of Object.entries(hi)) {
+    if (!globalUids.has(uid)) throw new Error(`${stream.hindiUrl}: unknown uid ${uid}`);
+    if (!t || typeof t.p !== 'string') throw new Error(`${stream.hindiUrl}: ${uid} needs a string "p"`);
+    if (t.o != null && !Array.isArray(t.o)) throw new Error(`${stream.hindiUrl}: ${uid} "o" must be an array`);
+    if (t.s != null && typeof t.s !== 'string') throw new Error(`${stream.hindiUrl}: ${uid} "s" must be a string`);
+  }
+  const n = Object.keys(hi).length;
+  if (stream.hindiCount != null && n !== stream.hindiCount) {
+    throw new Error(`${stream.id}: manifest hindiCount (${stream.hindiCount}) !== actual (${n})`);
+  }
+  totalHindi += n;
+}
+
 console.log(
   `Validated ${manifest.streams.length} streams and ${totalQuestions} questions (0 duplicates, 0 schema errors).`
 );
+if (totalHindi) console.log(`Validated ${totalHindi} Hindi translations.`);
 if (cetNoKey) {
   console.log(`MHT CET: ${cetNoKey} MCQs have no answer key (correct_idx -1).`);
 }

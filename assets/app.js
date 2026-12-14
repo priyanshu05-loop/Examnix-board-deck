@@ -716,6 +716,34 @@
     return TEXTBOOK_PENDING[streamId];
   }
 
+  /* Hindi translations for Hindi-medium papers (SSC Maths / Science): data/<stream>-hi.json maps
+     uid → { p: prompt_html, o: [options], s: solution_html }. Loaded only when a paper asks for it. */
+  const HINDI_CACHE = {};
+  const HINDI_PENDING = {};
+  function streamHasHindi(streamId) {
+    const meta = getStreamManifest(streamId);
+    return !!(meta && meta.hindiUrl);
+  }
+  function ensureHindiLoaded(streamId) {
+    if (HINDI_CACHE[streamId]) return Promise.resolve(HINDI_CACHE[streamId]);
+    if (HINDI_PENDING[streamId]) return HINDI_PENDING[streamId];
+    const meta = getStreamManifest(streamId);
+    if (!meta || !meta.hindiUrl) return Promise.resolve(null);
+    HINDI_PENDING[streamId] = fetch(meta.hindiUrl)
+      .then(resp => {
+        if (!resp.ok) throw new Error('Failed to load Hindi data (' + resp.status + ')');
+        return resp.json();
+      })
+      .then(data => { HINDI_CACHE[streamId] = data || {}; return HINDI_CACHE[streamId]; })
+      .catch(() => { HINDI_CACHE[streamId] = {}; return HINDI_CACHE[streamId]; })
+      .finally(() => { delete HINDI_PENDING[streamId]; });
+    return HINDI_PENDING[streamId];
+  }
+  function getHindi(streamId, uid) {
+    const h = HINDI_CACHE[streamId];
+    return h ? h[uid] || null : null;
+  }
+
   async function openStream(streamId, targetView, optSubj, optCh) {
     routeStream = streamId;
     document.getElementById('shell').classList.remove('is-home');
@@ -2043,7 +2071,10 @@
     isCetStream,
     getMockConfig,
     ensureQuestionHtml,
-    questionNeedsHtml
+    questionNeedsHtml,
+    streamHasHindi,
+    ensureHindiLoaded,
+    getHindi
   };
 
   // User Actions

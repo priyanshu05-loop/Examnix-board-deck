@@ -114,6 +114,9 @@
 .pg-sel .q-prompt { font-size: 13.5px; max-height: 9.5em; overflow: hidden; }
 .pg-sel-act { flex: none; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 .pg-sel-btns { display: flex; gap: 4px; }
+/* Part (A)/(B) of a split board question; two-line input (title + note) in section instructions. */
+.pg-part { font-size: 12px; }
+.pg-field-in input[type="text"] + input[type="text"] { margin-top: 6px; }
 .pg-sel-btns .btn { width: 32px; padding: 0; }
 .pg-marks, .pg-field select, .pg-field input[type="text"], .pg-field input[type="date"], .pg-field textarea, .pg-rnd-sec input {
   height: 34px; padding: 0 10px; border-radius: var(--r-sm);

@@ -136,8 +136,11 @@ def parse_paper(page):
     return label, qs
 
 
-def section_for(q_num):
+def section_for(q_num, stream=''):
+    """Board question number -> section. SSC Maths Q.5 (3M, any one) is its own section 'sa5'."""
     n = q_num.upper().replace(' ', '')
+    if stream == 'ssc-math' and n.startswith('5'):
+        return 'sa5'
     if n.startswith('1.A'):
         return 'mcq'
     if n.startswith('1.B') or n.startswith('1.'):
@@ -305,7 +308,7 @@ def main():
                 'solution_url': q['solution_url'],
                 'solution_html': sol_html,
                 'chapter_id': ch,
-                'section_id': section_for(q['q_num']),
+                'section_id': section_for(q['q_num'], stream),
             })
 
     # repeats: same Shaalaa question or same normalised text across papers

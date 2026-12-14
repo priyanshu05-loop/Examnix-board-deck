@@ -102,10 +102,14 @@
       shuffleOpts: false,
       groupSections: !cet,
       twoCol: false,
+      density: 'normal',
+      lang: 'en',
+      pages: 0,
       hideMarks: false,
       remark: '',
       instructions: cet ? CET_INSTRUCTIONS : ssc ? SSC_INSTRUCTIONS : DEFAULT_INSTRUCTIONS,
       secNotes: {},
+      secTitles: {},
       saveOnDownload: true
     };
   }
@@ -142,6 +146,7 @@
         ui: { step: 'select', openCh: null, shown: PAGE_SIZE, randomOpen: false, filters: { section: 'all', year: 'all', mcqOnly: false, search: '', showSol: false } }
       };
     }
+    syncPyqSecs(d.items);
     if (st.group === 'ssc' && !st.papersCount) d.source = 'tb';
     else if (!app().streamHasTextbook(sid) && d.source !== 'pyq') d.source = 'pyq';
     return d;
@@ -233,6 +238,172 @@
     return { count: items.length, marks: Math.round(m * 10) / 10 };
   }
   function fmtM(n) { return Number.isInteger(n) ? String(n) : String(n); }
+
+  /* "Attempt any N" in a section note: only N questions are answered, so only N count for marks. */
+  const NUM_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  function numWord(n) { return (LANG === 'hi' ? HI_NUM : NUM_WORDS)[n] || String(n); }
+
+  /* ───────────── Hindi-medium papers (SSC Maths / Science) ─────────────
+     Questions come from data/<stream>-hi.json (scripts/translate-hindi.py); fixed text from HI.
+     LANG is the language of the paper being built: set by makeCtx() and buildDoc(). */
+  const HINDI_STREAMS = ['ssc-sci', 'ssc-math'];
+  let LANG = 'en';
+  function hindiAllowed() { return HINDI_STREAMS.includes(app().streamId); }
+  function paperLang(paper) { return paper && paper.lang === 'hi' && hindiAllowed() ? 'hi' : 'en'; }
+  const HI_NUM = ['शून्य', 'एक', 'दो', 'तीन', 'चार', 'पाँच', 'छह', 'सात', 'आठ', 'नौ', 'दस', 'ग्यारह', 'बारह'];
+  const HI_LETTER = { A: 'अ', B: 'ब', C: 'क', D: 'ड', E: 'इ' };
+  const HI = {
+    'SECTION – ': 'विभाग – ',
+    'Std': 'कक्षा', 'Subject': 'विषय', 'Total Marks': 'कुल अंक', 'Date': 'दिनांक', 'Time': 'समय',
+    'Paper Set': 'प्रश्नपत्र संच', 'Test': 'परीक्षा', 'Answer Key': 'उत्तर कुंजी', 'Solutions': 'हल',
+    'General Instructions:': 'सामान्य सूचनाएँ :',
+    'Choose the correct alternative': 'सही विकल्प चुनकर लिखिए',
+    'Answer the following': 'निम्नलिखित प्रश्नों के उत्तर लिखिए',
+    'Solve the following': 'निम्नलिखित प्रश्न हल कीजिए',
+    'Give scientific reasons': 'वैज्ञानिक कारण लिखिए',
+    'Complete the following activities': 'निम्नलिखित कृतियाँ पूर्ण कीजिए',
+    'Objective Answers': 'वस्तुनिष्ठ प्रश्नों के उत्तर', 'Descriptive Questions': 'वर्णनात्मक प्रश्न',
+    'Q. No.': 'प्रश्न क्र.', 'Answer': 'उत्तर', 'Marks': 'अंक', 'Hint': 'संकेत',
+    'Refer solution': 'हल देखिए', 'See full solution set': 'पूर्ण हल देखिए', 'Refer textbook / source': 'पाठ्यपुस्तक देखिए',
+    'Answer:': 'उत्तर :', 'Solution': 'हल', 'No worked solution available for this question.': 'इस प्रश्न का हल उपलब्ध नहीं है।',
+    'Wish you all the best': 'सभी को शुभकामनाएँ'
+  };
+  function tr(en) { return LANG === 'hi' && HI[en] != null ? HI[en] : en; }
+  function letter(l) { return LANG === 'hi' ? (HI_LETTER[l] || l) : l; }
+  function QL() { return LANG === 'hi' ? 'प्र.' : 'Q.'; }
+  function anyText(n) { return LANG === 'hi' ? ' (कोई भी ' + numWord(n) + ')' : ' (any ' + numWord(n) + ')'; }
+  // The Hindi translation of a question, or null (English paper, or not translated yet).
+  function hiOf(q) { return LANG === 'hi' && app().getHindi ? app().getHindi(app().streamId, q.uid) : null; }
+  const SSC_INSTRUCTIONS_HI = [
+    'सभी प्रश्न अनिवार्य हैं।',
+    'गणकयंत्र (कैलक्युलेटर) का उपयोग वर्जित है।',
+    'दाहिनी ओर दिए गए अंक प्रश्न के पूर्ण अंक दर्शाते हैं।',
+    'आवश्यकतानुसार स्वच्छ एवं नामांकित आकृतियाँ बनाइए।',
+    'बहुविकल्पीय प्रश्नों के लिए सही विकल्प का अक्षर उत्तर सहित लिखिए।'
+  ].join('\n');
+  const SUBJECT_HI = {
+    'Science & Technology Part 1': 'विज्ञान और प्रौद्योगिकी भाग 1',
+    'Science & Technology Part 2': 'विज्ञान और प्रौद्योगिकी भाग 2',
+    'Algebra · Mathematics Part 1': 'बीजगणित · गणित भाग 1',
+    'Geometry · Mathematics Part 2': 'ज्यामिति · गणित भाग 2'
+  };
+  // Switching the paper language swaps the fields that still hold the other language's default.
+  function swapLangDefaults(paper, lang) {
+    const pairs = [['instructions', SSC_INSTRUCTIONS, SSC_INSTRUCTIONS_HI], ['duration', '2 Hours', '2 घंटे']];
+    for (const [key, en, hi] of pairs) {
+      if (lang === 'hi' && String(paper[key] || '').trim() === en) paper[key] = hi;
+      if (lang === 'en' && String(paper[key] || '').trim() === hi) paper[key] = en;
+    }
+    const cur = String(paper.subjectLabel || '');
+    const enKey = Object.keys(SUBJECT_HI).find(k => SUBJECT_HI[k] === cur);
+    if (lang === 'hi' && SUBJECT_HI[cur]) paper.subjectLabel = SUBJECT_HI[cur];
+    else if (lang === 'en' && enKey) paper.subjectLabel = enKey;
+  }
+  function attemptOf(note) {
+    const m = String(note || '').match(/\bany\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i);
+    if (!m) return 0;
+    const n = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : NUM_WORDS.indexOf(m[1].toLowerCase());
+    return n > 0 ? n : 0;
+  }
+  // A note that says nothing beyond "Attempt any N" (it is shown in the question line instead).
+  function isOnlyAttempt(note) { return /^\s*\(?\s*(?:attempt|solve|answer)?\s*any\s+\w+(?:\s+of\s+\d+)?\s*\)?\s*\.?\s*$/i.test(String(note || '')); }
+  // ms = marks of every question in the section. Counts the N highest when the note says "any N".
+  function sectionMarks(ms, note) {
+    let attempt = attemptOf(note);
+    if (attempt >= ms.length) attempt = 0;
+    const counted = attempt ? ms.slice().sort((a, b) => b - a).slice(0, attempt) : ms;
+    return {
+      attempt,
+      count: ms.length,
+      total: Math.round(counted.reduce((a, b) => a + b, 0) * 10) / 10,
+      uniform: ms.length && ms.every(m => m === ms[0]) ? ms[0] : null
+    };
+  }
+  // Marks the paper is out of: in board sections, "any N" sections count only N questions.
+  function paperTotals(items, paper) {
+    if (!paper || !paper.groupSections || isCet()) return totals(items);
+    const known = new Set(sections().map(s => s[0]));
+    const by = new Map();
+    for (const it of items) {
+      const k = known.has(it.sec) ? it.sec : '__other';
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(Number(it.marks) || 0);
+    }
+    let m = 0;
+    for (const [k, ms] of by) {
+      if (!hasParts(items, k)) { m += sectionMarks(ms, (paper.secNotes || {})[k]).total; continue; }
+      // Split question: each part counts its own "any N".
+      for (const p of ['A', 'B']) {
+        const pm = items.filter(it => it.sec === k && itemPart(it) === p).map(it => Number(it.marks) || 0);
+        if (pm.length) m += sectionMarks(pm, (paper.secNotes || {})[k + ':' + p]).total;
+      }
+    }
+    return { count: items.length, marks: Math.round(m * 10) / 10 };
+  }
+
+  /* Where a section sits in the board paper, read from its title:
+     "(Q.1 A · …)" is part (A) of Q.1, "(Q.2 · …)" is one question with sub-questions (i), (ii)…,
+     "(Q.3–14 · …)" is numbered question by question. Titles without "Q." keep the old rule. */
+  function secLayout(id) {
+    const m = secTitle(id).match(/\(Q\.\s*(\d+)(?:\s*([A-Z])(?=\s*[·)]))?(\s*[–-]\s*\d+)?/);
+    if (!m) return { group: !!GROUPED_SECTIONS[id], q: 0, part: '' };
+    if (m[3]) return { group: false, q: +m[1], part: '' };
+    return { group: true, q: +m[1], part: m[2] || '' };
+  }
+  /* SSC board questions split into parts (A) and (B), each with its own "any N":
+     Science Q.2 (A) Give scientific reasons (any two) + (B) Answer the following (any three);
+     Maths Q.2 / Q.3 (A) activities + (B) problems. `re` picks part (A) questions for "Use board pattern". */
+  const ACTIVITY_RE = /activit|complete the following/i;
+  const SSC_PARTS = {
+    'ssc-sci': {
+      sa2: { A: { title: 'Give scientific reasons', any: 2, re: /scientific reason/i }, B: { title: 'Answer the following', any: 3 } }
+    },
+    'ssc-math': {
+      sa2: { A: { title: 'Complete the following activities', any: 2, re: ACTIVITY_RE }, B: { title: 'Solve the following', any: 4 } },
+      sa3: { A: { title: 'Complete the following activities', any: 1, re: ACTIVITY_RE }, B: { title: 'Solve the following', any: 2 }, extra: 'sa5' }
+    }
+  };
+  /* A section whose questions can also be sent to a separate board question (SSC Maths Q.5, 3M any one):
+     extraOf('sa3') = 'sa5', homeOf('sa5') = 'sa3'. */
+  function extraOf(k) { const c = partsCfg(k); return c && c.extra && hasSec(c.extra) ? c.extra : ''; }
+  function homeOf(k) { const cfg = SSC_PARTS[app().streamId] || {}; return Object.keys(cfg).find(h => cfg[h].extra === k && hasSec(k)) || ''; }
+  // Older drafts and saved papers keep a PYQ in the section it had then; follow the data's current section.
+  function syncPyqSecs(items) {
+    for (const it of items || []) {
+      if (it.src !== 'pyq') continue;
+      const h = lookup(it.uid);
+      const sec = h && h.q.section_id;
+      if (sec && sec !== it.sec && hasSec(sec)) { it.sec = sec; delete it.part; }
+    }
+  }
+  function partsCfg(k) { return (SSC_PARTS[app().streamId] || {})[k] || null; }
+  // A section can be split into (A)/(B) when it prints as one grouped question that is not itself a part.
+  function canSplit(k) { if (!hasSec(k)) return false; const l = secLayout(k); return l.group && !l.part; }
+  function itemPart(it) { return it.part === 'A' ? 'A' : 'B'; }
+  function hasParts(items, k) { return canSplit(k) && items.some(it => it.sec === k && (it.part === 'A' || it.part === 'B')); }
+  function partTitle(paper, k, p) {
+    const t = ((paper.secTitles || {})[k + ':' + p] || '').trim();
+    if (t) return t;
+    const c = partsCfg(k);
+    return c && c[p] ? c[p].title : (p === 'A' ? 'Answer the following' : 'Solve the following');
+  }
+  function partInstr(title, attempt) {
+    return tr(String(title).replace(/[:.\s]+$/, '')) + (attempt ? anyText(attempt) : '') + ':';
+  }
+
+  function groupInstr(id, info, lay, attempt) {
+    let base;
+    if (lay.part) base = /multiple choice/i.test(info.name) ? 'Choose the correct alternative' : info.name.replace(/[:.\s]+$/, '');
+    else if (GROUPED_SECTIONS[id]) base = GROUPED_SECTIONS[id].replace(/[:.\s]+$/, '');
+    if (base) return tr(base) + (attempt ? anyText(attempt) : '') + ':';
+    const verb = /math/i.test(app().streamId || '') ? 'Solve' : 'Answer';
+    if (LANG === 'hi') {
+      const act = verb === 'Solve' ? 'को हल कीजिए' : 'के उत्तर लिखिए';
+      if (attempt === 1) return 'निम्नलिखित में से किसी एक प्रश्न ' + (verb === 'Solve' ? 'को हल कीजिए' : 'का उत्तर लिखिए') + ':';
+      return attempt ? 'निम्नलिखित में से किन्हीं ' + numWord(attempt) + ' प्रश्नों ' + act + ':' : 'निम्नलिखित प्रश्नों ' + act + ':';
+    }
+    return attempt ? verb + ' any ' + numWord(attempt) + ' of the following:' : verb + ' the following:';
+  }
 
   function yearKey(y) {
     const m = String(y || '').match(/\d{4}/);
@@ -337,33 +508,56 @@
     const blocks = [];
     let qno = Math.max(1, parseInt(paper.numStart, 10) || 1);
     if (paper.groupSections && !isCet()) {
+      let lastQ = null; // board question number the previous grouped block belonged to
       for (const k of order) {
         let list = bySec.get(k);
         if (set > 1) list = shuffled(list, rand);
         const info = k === '__other' ? { letter: '', name: 'Other Questions' } : secInfo(k);
-        const grouped = !!GROUPED_SECTIONS[k];
-        const block = { sec: k, letter: info.letter, name: info.name, grouped, note: (paper.secNotes && paper.secNotes[k]) || '', entries: [] };
-        if (grouped) {
-          block.qno = qno++;
-          block.instr = GROUPED_SECTIONS[k];
-          list.forEach((e, i) => block.entries.push(Object.assign({}, e, { label: '(' + toRoman(i + 1) + ')', ref: 'Q.' + block.qno + ' (' + toRoman(i + 1) + ')' })));
-        } else {
-          list.forEach(e => { const n = qno++; block.entries.push(Object.assign({}, e, { label: 'Q.' + n, ref: 'Q.' + n })); });
-        }
-        const ms = block.entries.map(e => Number(e.it.marks) || 0);
-        block.total = Math.round(ms.reduce((a, b) => a + b, 0) * 10) / 10;
-        block.uniform = ms.every(m => m === ms[0]) ? ms[0] : null;
-        blocks.push(block);
+        const lay = k === '__other' ? { group: false, q: 0, part: '' } : secLayout(k);
+        // A section split by the teacher into (A)/(B) becomes one block per part under one Q number.
+        const split = k !== '__other' && hasParts(entries.map(e => e.it), k);
+        const groups = split
+          ? [['A', list.filter(e => itemPart(e.it) === 'A')], ['B', list.filter(e => itemPart(e.it) === 'B')]].filter(g => g[1].length)
+          : [[lay.part, list]];
+        groups.forEach(([part, sub], gi) => {
+          const note = (paper.secNotes && paper.secNotes[split ? k + ':' + part : k]) || '';
+          const sm = sectionMarks(sub.map(e => Number(e.it.marks) || 0), note);
+          const block = {
+            sec: k, letter: info.letter, name: info.name, grouped: lay.group, note, entries: [],
+            attempt: sm.attempt, count: sm.count, total: sm.total, uniform: sm.uniform
+          };
+          if (lay.group) {
+            if (split && gi > 0) { block.qno = blocks[blocks.length - 1].qno; block.cont = true; }
+            // Part (B) of the same board question (e.g. SSC Q.1 A / Q.1 B) shares its number.
+            else if (lay.part && lastQ && lastQ.src === lay.q && lastQ.part !== lay.part) { block.qno = lastQ.qno; block.cont = true; }
+            else block.qno = qno++;
+            block.part = part;
+            lastQ = split ? null : { src: lay.q, qno: block.qno, part: lay.part };
+            block.instr = split ? partInstr(partTitle(paper, k, part), sm.attempt) : groupInstr(k, info, lay, sm.attempt);
+            // The "any N" is already in the question line; show any other note text after it.
+            block.note = sm.attempt && isOnlyAttempt(note) ? '' : note;
+            sub.forEach((e, i) => block.entries.push(Object.assign({}, e, { label: '(' + toRoman(i + 1) + ')' })));
+          } else {
+            lastQ = null;
+            sub.forEach(e => { const n = qno++; block.entries.push(Object.assign({}, e, { label: QL() + n, ref: QL() + n })); });
+          }
+          blocks.push(block);
+        });
+      }
+      // A part letter only makes sense when the question has more than one part.
+      for (const b of blocks) if (b.part && !blocks.some(o => o !== b && o.grouped && o.qno === b.qno)) b.part = '';
+      for (const b of blocks) {
+        if (b.grouped) b.entries.forEach(e => { e.ref = QL() + b.qno + (b.part ? ' (' + letter(b.part) + ')' : '') + ' ' + e.label; });
       }
     } else {
       let list = [];
       for (const k of order) list = list.concat(bySec.get(k));
       if (set > 1) list = shuffled(list, rand);
       const block = { sec: 'all', letter: '', name: '', grouped: false, note: '', entries: [] };
-      list.forEach(e => { const n = qno++; block.entries.push(Object.assign({}, e, { label: n + '.', ref: 'Q.' + n })); });
+      list.forEach(e => { const n = qno++; block.entries.push(Object.assign({}, e, { label: n + '.', ref: QL() + n })); });
       blocks.push(block);
     }
-    const t = totals(entries.map(e => e.it));
+    const t = paperTotals(entries.map(e => e.it), paper);
     return { blocks, count: t.count, marks: t.marks, missing, set };
   }
 
@@ -373,15 +567,41 @@
       .replace(/\sloading=("|')lazy\1/gi, ' loading="eager"')
       .replace(/<script[\s\S]*?<\/script>/gi, '');
   }
-  function promptHtml(q) { return cleanHtml(q.prompt_html) || '<p>' + esc(q.prompt_text) + '</p>'; }
-  function optionBody(q, i) { return (q.options_html && q.options_html[i]) ? cleanHtml(q.options_html[i]) : esc(q.options[i]); }
+  // About half the scraped questions wrap their instruction line in <strong> and half don't, so
+  // some questions printed bold and others not. Board papers print question text in normal weight:
+  // drop bold that covers a whole line at the start of a paragraph. Bold inside a sentence
+  // ("[Given: …]") and in tables stays.
+  function unboldLines(html) {
+    return html.replace(/<(p|li)([^>]*)>\s*<(strong|b)>((?:(?!<\/?(?:strong|b)\b)[\s\S])*?)<\/\3>(?=\s*(?::\s*)?(?:<br\s*\/?>|<\/\1>|<p\b|<ul\b|<ol\b))/gi, '<$1$2>$4');
+  }
+  // Inside a grouped MCQ question the heading already says "Choose the correct alternative".
+  const REDUNDANT_MCQ = /^(\s*<div[^>]*>)?\s*<p[^>]*>\s*(?:(?:choose|select)\s+(?:and\s+write\s+)?the\s+correct\s+(?:option|alternative|answer)|सही\s+विकल्प\s+चुन)[^<]{0,60}<\/p>/i;
+  function promptHtml(q, inGroup) {
+    const hi = hiOf(q);
+    let h = cleanHtml(hi && hi.p ? hi.p : q.prompt_html);
+    if (!h) return '<p>' + esc(q.prompt_text) + '</p>';
+    h = unboldLines(h);
+    if (inGroup) {
+      const cut = h.replace(REDUNDANT_MCQ, '$1');
+      if (textLen(cut)) h = cut;
+    }
+    return h;
+  }
+  function optionBody(q, i) {
+    const hi = hiOf(q);
+    const html = !!(q.options_html && q.options_html[i]);
+    if (hi && hi.o && hi.o[i] != null) return html ? cleanHtml(hi.o[i]) : esc(hi.o[i]);
+    return html ? cleanHtml(q.options_html[i]) : esc(q.options[i]);
+  }
+  function solutionHtml(q) { const hi = hiOf(q); return hi && hi.s ? hi.s : q.solution_html; }
 
-  function optionsHtml(e, style, markCorrect) {
+  // narrow = the question sits in one column of a 2-column paper, so options get less room.
+  function optionsHtml(e, style, markCorrect, narrow) {
     if (!e.hasOpts) return '';
     const q = e.q;
     const lens = e.perm.map(i => textLen(q.options_html && q.options_html[i] ? q.options_html[i] : q.options[i]));
     const maxLen = Math.max.apply(null, lens.concat([0]));
-    const cols = maxLen <= 18 ? 4 : maxLen <= 48 ? 2 : 1;
+    const cols = narrow ? (maxLen <= 16 ? 2 : 1) : (maxLen <= 18 ? 4 : maxLen <= 48 ? 2 : 1);
     return '<div class="opts c' + cols + '">' + e.perm.map((orig, j) =>
       '<div class="opt' + (markCorrect && j === e.correct ? ' ok' : '') + '"><b>' + optLabel(j, style) + '</b> <span>' + optionBody(q, orig) + '</span></div>'
     ).join('') + '</div>';
@@ -392,47 +612,52 @@
   function headerHtml(ctx, kindLabel) {
     const p = ctx.paper, pr = ctx.profile, r = ctx.resolved;
     const left = [
-      !isCet() && p.std ? '<div><b>Std :</b> ' + esc(p.std) + '</div>' : '',
-      '<div><b>Subject :</b> ' + esc(p.subjectLabel || ctx.subject) + '</div>',
-      (ctx.kind === 'qp' && p.hideMarks) ? '' : '<div><b>Total Marks :</b> ' + esc(fmtM(r.marks)) + '</div>'
+      !isCet() && p.std ? '<div><b>' + tr('Std') + ' :</b> ' + esc(p.std) + '</div>' : '',
+      '<div><b>' + tr('Subject') + ' :</b> ' + esc(p.subjectLabel || ctx.subject) + '</div>',
+      (ctx.kind === 'qp' && p.hideMarks) ? '' : '<div><b>' + tr('Total Marks') + ' :</b> ' + esc(fmtM(r.marks)) + '</div>'
     ].join('');
     const right = p.hideDateTime ? '' : [
-      p.date ? '<div><b>Date :</b> ' + esc(fmtDate(p.date)) + '</div>' : '',
-      p.duration ? '<div><b>Time :</b> ' + esc(p.duration) + '</div>' : ''
+      p.date ? '<div><b>' + tr('Date') + ' :</b> ' + esc(fmtDate(p.date)) + '</div>' : '',
+      p.duration ? '<div><b>' + tr('Time') + ' :</b> ' + esc(p.duration) + '</div>' : ''
     ].join('');
-    const setTag = r.set > 1 || ctx.paper.paperSet > 1 ? '<div class="set">Paper Set : ' + String.fromCharCode(64 + r.set) + '</div>' : '';
+    const setTag = r.set > 1 || ctx.paper.paperSet > 1 ? '<div class="set">' + tr('Paper Set') + ' : ' + String.fromCharCode(64 + r.set) + '</div>' : '';
     return (pr.headerImg ? '<div class="hdr-img"><img src="' + pr.headerImg + '" alt=""></div>' : '') +
       (pr.instituteName ? '<div class="inst">' + esc(pr.instituteName) + '</div>' : '') +
-      '<div class="meta"><div class="l">' + left + '</div><div class="c"><div class="tname">' + esc(p.testName || 'Test') + '</div>' +
+      '<div class="meta"><div class="l">' + left + '</div><div class="c"><div class="tname">' + esc(p.testName || tr('Test')) + '</div>' +
       (kindLabel ? '<div class="kind">' + esc(kindLabel) + '</div>' : '') + setTag + '</div><div class="r">' + right + '</div></div><hr class="rule">';
   }
 
+  /* Each body returns { head, flow }. head goes under the paper header on page 1; flow is a flat
+     list of blocks that paginate() places on A4 pages. data-span = full width in 2-column mode,
+     data-keep = keep with the next block. */
   function qpBody(ctx) {
-    const p = ctx.paper, style = ctx.profile.optStyle, r = ctx.resolved;
-    let html = '';
+    const p = ctx.paper, style = ctx.profile.optStyle, r = ctx.resolved, narrow = !!p.twoCol;
+    let head = '';
     const ins = String(p.instructions || '').split('\n').map(s => s.trim()).filter(Boolean);
-    if (ins.length) html += '<div class="instr"><b>General Instructions:</b><ol>' + ins.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol></div>';
-    if (p.remark && p.remark.trim()) html += '<div class="remark">' + esc(p.remark.trim()).replace(/\n/g, '<br>') + '</div>';
-    html += '<div class="qwrap' + (p.twoCol ? ' two' : '') + '">';
+    if (ins.length) head += '<div class="instr"><b>' + tr('General Instructions:') + '</b><ol>' + ins.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol></div>';
+    if (p.remark && p.remark.trim()) head += '<div class="remark">' + esc(p.remark.trim()).replace(/\n/g, '<br>') + '</div>';
+    let html = '';
     let lastLetter = null;
     for (const b of r.blocks) {
-      if (b.letter && b.letter !== lastLetter) { html += '<div class="sec-h">SECTION – ' + esc(b.letter) + '</div>'; lastLetter = b.letter; }
+      if (b.letter && b.letter !== lastLetter) { html += '<div class="sec-h" data-span="1" data-keep="next">' + tr('SECTION – ') + esc(letter(b.letter)) + '</div>'; lastLetter = b.letter; }
       if (b.grouped) {
-        const mk = p.hideMarks ? '' : (b.uniform != null ? '[' + b.entries.length + ' × ' + fmtM(b.uniform) + ' = ' + fmtM(b.total) + ']' : '[' + fmtM(b.total) + ']');
-        html += '<div class="grp-h"><span class="gq">Q.' + b.qno + '</span><span class="gt">' + esc(b.instr) + (b.note ? ' <i>(' + esc(b.note) + ')</i>' : '') + '</span><span class="gm">' + mk + '</span></div>';
+        const n = b.attempt || b.entries.length;
+        const mk = p.hideMarks ? '' : (b.uniform != null ? '[' + n + ' × ' + fmtM(b.uniform) + ' = ' + fmtM(b.total) + ']' : '[' + fmtM(b.total) + ']');
+        // Part (B) of a question keeps the "Q.1" column empty so its text lines up under part (A).
+        const gq = '<span class="gq"' + (b.cont ? ' style="visibility:hidden"' : '') + '>' + QL() + b.qno + '</span>';
+        html += '<div class="grp-h" data-keep="next">' + gq + '<span class="gt">' + (b.part ? '(' + esc(letter(b.part)) + ') ' : '') + esc(b.instr) + (b.note ? ' <i>(' + esc(b.note) + ')</i>' : '') + '</span><span class="gm">' + mk + '</span></div>';
         for (const e of b.entries) {
-          html += '<div class="q sub"><div class="qn">' + e.label + '</div><div class="qb">' + promptHtml(e.q) + optionsHtml(e, style, false) + '</div>' + marksTag(e.it.marks, true) + '</div>';
+          html += '<div class="q sub"><div class="qn">' + e.label + '</div><div class="qb">' + promptHtml(e.q, true) + optionsHtml(e, style, false, narrow) + '</div>' + marksTag(e.it.marks, true) + '</div>';
         }
       } else {
-        if (b.name) html += '<div class="grp-h plain"><span class="gt">' + esc(b.name) + (b.note ? ' <i>(' + esc(b.note) + ')</i>' : '') + '</span>' + (p.hideMarks ? '' : '<span class="gm">[' + fmtM(b.total) + ']</span>') + '</div>';
+        if (b.name) html += '<div class="grp-h plain" data-keep="next"><span class="gt">' + esc(b.name) + (b.note ? ' <i>(' + esc(b.note) + ')</i>' : '') + '</span>' + (p.hideMarks ? '' : '<span class="gm">[' + fmtM(b.total) + ']</span>') + '</div>';
         for (const e of b.entries) {
-          html += '<div class="q"><div class="qn">' + e.label + '</div><div class="qb">' + promptHtml(e.q) + optionsHtml(e, style, false) + '</div>' + marksTag(e.it.marks, p.hideMarks) + '</div>';
+          html += '<div class="q"><div class="qn">' + e.label + '</div><div class="qb">' + promptHtml(e.q) + optionsHtml(e, style, false, narrow) + '</div>' + marksTag(e.it.marks, p.hideMarks) + '</div>';
         }
       }
     }
-    html += '</div>';
-    if (ctx.profile.wishText && ctx.profile.wishText.trim()) html += '<div class="wish">*** ' + esc(ctx.profile.wishText.trim()) + ' ***</div>';
-    return html;
+    if (ctx.profile.wishText && ctx.profile.wishText.trim()) html += '<div class="wish" data-span="1">*** ' + esc(tr(ctx.profile.wishText.trim())) + ' ***</div>';
+    return { head, flow: html };
   }
 
   function keyBody(ctx) {
@@ -443,24 +668,24 @@
     const desc = rows.filter(e => !e.hasOpts);
     let html = '';
     if (mcq.length) {
-      html += '<div class="grp-h plain"><span class="gt">Objective Answers</span></div><table class="key"><thead><tr><th>Q. No.</th><th>Answer</th><th>Q. No.</th><th>Answer</th></tr></thead><tbody>';
+      html += '<div class="grp-h plain" data-keep="next"><span class="gt">' + tr('Objective Answers') + '</span></div><table class="key"><colgroup><col style="width:12%"><col style="width:38%"><col style="width:12%"><col style="width:38%"></colgroup><thead><tr><th>' + tr('Q. No.') + '</th><th>' + tr('Answer') + '</th><th>' + tr('Q. No.') + '</th><th>' + tr('Answer') + '</th></tr></thead><tbody>';
       const cell = (e) => {
         if (!e) return '<td></td><td></td>';
-        const ans = e.correct >= 0 ? '<b>' + optLabel(e.correct, style) + '</b> ' + optionBody(e.q, e.perm[e.correct]) : '<i>Refer solution</i>';
+        const ans = e.correct >= 0 ? '<b>' + optLabel(e.correct, style) + '</b> ' + optionBody(e.q, e.perm[e.correct]) : '<i>' + tr('Refer solution') + '</i>';
         return '<td class="kq">' + esc(e.ref) + '</td><td>' + ans + '</td>';
       };
       for (let i = 0; i < mcq.length; i += 2) html += '<tr>' + cell(mcq[i]) + cell(mcq[i + 1]) + '</tr>';
       html += '</tbody></table>';
     }
     if (desc.length) {
-      html += '<div class="grp-h plain"><span class="gt">Descriptive Questions</span></div><table class="key"><thead><tr><th>Q. No.</th><th>Marks</th><th>Hint</th></tr></thead><tbody>';
+      html += '<div class="grp-h plain" data-keep="next"><span class="gt">' + tr('Descriptive Questions') + '</span></div><table class="key"><colgroup><col style="width:15%"><col style="width:15%"><col style="width:70%"></colgroup><thead><tr><th>' + tr('Q. No.') + '</th><th>' + tr('Marks') + '</th><th>' + tr('Hint') + '</th></tr></thead><tbody>';
       for (const e of desc) {
-        const hint = textLen(e.q.solution_html) ? 'See full solution set' : 'Refer textbook / source';
+        const hint = textLen(e.q.solution_html) ? tr('See full solution set') : tr('Refer textbook / source');
         html += '<tr><td class="kq">' + esc(e.ref) + '</td><td>' + esc(fmtM(Number(e.it.marks) || 0)) + '</td><td>' + hint + '</td></tr>';
       }
       html += '</tbody></table>';
     }
-    return html;
+    return { head: '', flow: html };
   }
 
   function solBody(ctx) {
@@ -468,114 +693,458 @@
     let html = '';
     let lastLetter = null;
     for (const b of ctx.resolved.blocks) {
-      if (b.letter && b.letter !== lastLetter) { html += '<div class="sec-h">SECTION – ' + esc(b.letter) + '</div>'; lastLetter = b.letter; }
-      if (b.name) html += '<div class="grp-h plain"><span class="gt">' + esc(b.grouped ? 'Q.' + b.qno + ' ' + b.name : b.name) + '</span></div>';
+      if (b.letter && b.letter !== lastLetter) { html += '<div class="sec-h" data-span="1" data-keep="next">' + tr('SECTION – ') + esc(letter(b.letter)) + '</div>'; lastLetter = b.letter; }
+      if (b.name) html += '<div class="grp-h plain" data-keep="next"><span class="gt">' + esc(b.grouped ? QL() + b.qno + (b.part ? ' (' + letter(b.part) + ')' : '') + ' ' + (LANG === 'hi' ? b.instr : b.name) : b.name) + '</span></div>';
       for (const e of b.entries) {
         const ans = e.hasOpts && e.correct >= 0
-          ? '<div class="ans"><b>Answer:</b> ' + optLabel(e.correct, style) + ' ' + optionBody(e.q, e.perm[e.correct]) + '</div>' : '';
-        const sol = e.q.solution_html ? cleanHtml(e.q.solution_html) : '<p><i>No worked solution available for this question.</i></p>';
+          ? '<div class="ans"><b>' + tr('Answer:') + '</b> ' + optLabel(e.correct, style) + ' ' + optionBody(e.q, e.perm[e.correct]) + '</div>' : '';
+        const sol = solutionHtml(e.q) ? cleanHtml(solutionHtml(e.q)) : '<p><i>' + tr('No worked solution available for this question.') + '</i></p>';
         html += '<div class="q sol"><div class="qn">' + esc(b.grouped ? e.label : e.label) + '</div><div class="qb">' + promptHtml(e.q) + optionsHtml(e, style, true) + ans +
-          '<div class="solbox"><div class="sl">Solution</div>' + sol + '</div></div>' + marksTag(e.it.marks, false) + '</div>';
+          '<div class="solbox"><div class="sl">' + tr('Solution') + '</div>' + sol + '</div></div>' + marksTag(e.it.marks, false) + '</div>';
       }
     }
-    return html;
+    return { head: '', flow: html };
   }
 
+  // Text size, line height, question gap, max diagram height and page padding for each density.
+  // --k is the shrink factor that "Fit to pages" lowers step by step.
+  const DENSITY = { normal: 11.5, compact: 10.5, tight: 9.5 };
   const DOC_CSS = `
-@page { size: A4; margin: 10mm; }
+@page { size: A4 portrait; margin: 0; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #dfe3ea; }
-body { font-family: "Times New Roman", Times, "Noto Serif", Georgia, serif; color: #000; font-size: 11.5pt; line-height: 1.42; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { --fs: 11.5pt; --lh: 1.42; --qg: 2.6mm; --ih: 70mm; --pm: 9mm; --k: 1;
+  font-family: "Times New Roman", Times, "Noto Serif", Georgia, serif; color: #000; font-size: calc(var(--fs) * var(--k)); line-height: var(--lh);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body.lang-hi { font-family: "Times New Roman", Times, "Noto Serif Devanagari", "Nirmala UI", Mangal, serif; line-height: calc(var(--lh) + .08); }
+body.dens-compact { --fs: 10.5pt; --lh: 1.3; --qg: 1.8mm; --ih: 50mm; --pm: 7mm; }
+body.dens-tight { --fs: 9.5pt; --lh: 1.22; --qg: 1.2mm; --ih: 38mm; --pm: 6mm; }
 .bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 14px; background: #12141a; color: #f3f5f8; font: 500 13px/1.3 system-ui, sans-serif; }
 .bar button { font: 600 13px system-ui, sans-serif; border: 0; border-radius: 999px; padding: 9px 16px; cursor: pointer; background: #d4ff00; color: #07080a; }
 .bar button.ghost { background: transparent; color: #f3f5f8; border: 1px solid rgba(255,255,255,.25); }
 .bar .tip { color: #a8b0bf; font-size: 12px; }
-.sheet { position: relative; background: #fff; width: 100%; max-width: 200mm; margin: 14px auto; padding: 7mm 8mm; box-shadow: 0 6px 30px rgba(0,0,0,.18); }
-.sheet.bordered { border: 1.3px solid #000; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.wm { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 0; opacity: .08; }
+.page { position: relative; width: 210mm; height: 296.5mm; margin: 14px auto; padding: var(--pm); background: #fff; box-shadow: 0 6px 30px rgba(0,0,0,.18); overflow: hidden; break-after: page; page-break-after: always; }
+.page:last-child { break-after: auto; page-break-after: auto; }
+.pin { position: relative; z-index: 1; height: 100%; }
+.page.bordered .pin { border: 1.3px solid #000; padding: 3mm 4mm; }
+.pc { height: 100%; overflow: hidden; }
+.page.mz { position: absolute; left: -400mm; top: 0; margin: 0; visibility: hidden; }
+#src { position: absolute; left: -400mm; top: 0; width: 180mm; visibility: hidden; }
+body.nopag #src { position: static; visibility: visible; width: auto; max-width: 200mm; margin: 14px auto; padding: 8mm; background: #fff; }
+.wm { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 0; opacity: .08; }
 .wm img { max-width: 62%; max-height: 62%; }
 .wm span { font: 700 64pt/1 Arial, sans-serif; transform: rotate(-32deg); white-space: nowrap; color: #000; }
-.content { position: relative; z-index: 1; }
+.hdrblk { display: flow-root; }
 .hdr-img { text-align: center; margin-bottom: 2mm; }
 .hdr-img img { max-width: 100%; max-height: 42mm; object-fit: contain; }
-.inst { text-align: center; font-size: 19pt; font-weight: 700; letter-spacing: .2px; margin: 1mm 0 2mm; }
-.meta { display: grid; grid-template-columns: 1fr auto 1fr; gap: 4mm; align-items: end; font-size: 10.5pt; }
+.inst { text-align: center; font-size: 1.65em; font-weight: 700; letter-spacing: .2px; margin: 1mm 0 2mm; line-height: 1.2; }
+.meta { display: grid; grid-template-columns: 1fr auto 1fr; gap: 4mm; align-items: end; font-size: .92em; }
 .meta .c { text-align: center; }
 .meta .r { text-align: right; }
-.tname { font-size: 13pt; font-weight: 700; }
-.kind { font-size: 11pt; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; margin-top: 1mm; }
-.set { font-size: 10pt; margin-top: .5mm; }
-hr.rule { border: 0; border-top: 1.4px solid #000; margin: 2.5mm 0 3mm; }
-.instr { font-size: 10.5pt; margin-bottom: 3mm; }
-.instr ol { margin: 1mm 0 0; padding-left: 7mm; }
-.remark { border: 1px dashed #555; padding: 2mm 3mm; font-size: 10.5pt; margin-bottom: 3mm; }
-.qwrap.two { column-count: 2; column-gap: 7mm; column-rule: .6px solid #777; }
-.sec-h { text-align: center; font-weight: 700; font-size: 12pt; letter-spacing: .5px; margin: 4mm 0 2mm; break-after: avoid; page-break-after: avoid; column-span: all; }
-.grp-h { display: grid; grid-template-columns: auto 1fr auto; gap: 2mm; font-weight: 700; margin: 3mm 0 1.5mm; break-after: avoid; page-break-after: avoid; }
-.grp-h.plain { grid-template-columns: 1fr auto; text-decoration: none; }
+.tname { font-size: 1.22em; font-weight: 700; }
+.kind { font-size: 1.05em; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; margin-top: 1mm; }
+.set { font-size: .95em; margin-top: .5mm; }
+hr.rule { border: 0; border-top: 1.4px solid #000; margin: 2mm 0 2.5mm; }
+.instr { font-size: .92em; margin-bottom: 2mm; }
+.instr ol { margin: .5mm 0 0; padding-left: 7mm; }
+.remark { border: 1px dashed #555; padding: 1.5mm 3mm; font-size: .92em; margin-bottom: 2mm; }
+.blk { margin: 0 !important; }
+.sec-h, .wish, .glue, .kwrap, .solp { display: flow-root; }
+.band { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.col { min-width: 0; }
+.col.l { padding-right: 3mm; }
+.col.r { padding-left: 3mm; border-left: .6px solid #777; }
+.sec-h { text-align: center; font-weight: 700; font-size: 1.05em; letter-spacing: .5px; padding: calc(2.4mm * var(--k)) 0 calc(1.4mm * var(--k)); }
+.grp-h { display: grid; grid-template-columns: auto 1fr auto; gap: 2mm; font-weight: 700; padding: calc(1.2mm * var(--k)) 0 calc(1mm * var(--k)); }
+.grp-h.plain { grid-template-columns: 1fr auto; }
 .grp-h.plain .gt { text-decoration: underline; }
 .grp-h i { font-weight: 400; }
 .gm, .qm { white-space: nowrap; font-weight: 700; }
-.q { display: grid; grid-template-columns: 11mm 1fr auto; gap: 1.5mm; margin: 0 0 2.6mm; break-inside: avoid; page-break-inside: avoid; }
-.q.sub { grid-template-columns: 9mm 1fr; padding-left: 4mm; }
-.q.sol { break-inside: auto; page-break-inside: auto; border-bottom: .6px solid #bbb; padding-bottom: 2.5mm; margin-bottom: 3mm; }
+.q { display: grid; grid-template-columns: 2.5em minmax(0, 1fr) auto; gap: 1.2mm; padding-bottom: calc(var(--qg) * var(--k)); }
+.q.sub { grid-template-columns: 2.1em minmax(0, 1fr); padding-left: 1.2em; }
+.cols2 .col .q.sub { padding-left: .6em; }
+.q.sol { padding-bottom: calc(1mm * var(--k)); }
+.q.qsplit, .q.qc:not(.qend) { padding-bottom: 0; }
+.q.qsplit .qb p:last-child, .q.qc:not(.qend) .qb p:last-child { margin-bottom: .25em; }
+.qb ol.qlc, .qb ul.qlc { margin-top: 0; }
+.qb ol.qlo, .qb ul.qlo { margin-bottom: 0; }
 .qn { font-weight: 700; }
-.qb { min-width: 0; overflow-wrap: anywhere; }
-.qb p { margin: 0 0 1mm; }
-.qb img { max-width: 100%; height: auto; vertical-align: middle; }
-.qb table { border-collapse: collapse; margin: 1mm 0; max-width: 100%; }
-.qb th, .qb td { border: .7px solid #444; padding: 1mm 2mm; vertical-align: top; }
-.qb pre { white-space: pre-wrap; font: 9.5pt/1.35 "Courier New", monospace; margin: 1mm 0; }
-.opts { display: grid; gap: .6mm 4mm; margin-top: 1mm; }
+.qb { min-width: 0; overflow-wrap: break-word; }
+.qb p { margin: 0 0 .25em; }
+.qb p:last-child { margin-bottom: 0; }
+.qb img { max-width: 100%; max-height: calc(var(--ih) * var(--k) * var(--k)); width: auto; height: auto; object-fit: contain; vertical-align: middle; }
+.qb table { border-collapse: collapse; margin: 1mm 0; max-width: 100%; font-size: .95em; }
+.qb th, .qb td { border: .7px solid #444; padding: .6mm 1.5mm; vertical-align: top; }
+.qb pre { white-space: pre-wrap; font: .83em/1.35 "Courier New", monospace; margin: 1mm 0; }
+.opts { display: grid; gap: .4mm 4mm; margin-top: .6mm; }
 .opts.c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .opts.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.opts.c1 { grid-template-columns: 1fr; }
-.qwrap.two .opts.c4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.opts.c1 { grid-template-columns: minmax(0, 1fr); }
 .opt { display: flex; gap: 1.5mm; min-width: 0; }
-.opt span { min-width: 0; }
+.opt span { min-width: 0; overflow-wrap: break-word; }
 .opt span p { display: inline; margin: 0; }
 .opt.ok b { text-decoration: underline; }
-.ans { margin-top: 1.5mm; }
-.solbox { margin-top: 1.5mm; padding: 1.5mm 3mm; border-left: 2px solid #000; background: #f6f6f6; font-size: 10.5pt; }
-.solbox .sl { font-weight: 700; font-size: 9.5pt; text-transform: uppercase; letter-spacing: .5px; margin-bottom: .5mm; }
-table.key { width: 100%; border-collapse: collapse; font-size: 10.5pt; margin-bottom: 4mm; }
-table.key th, table.key td { border: .7px solid #444; padding: 1.2mm 2mm; text-align: left; vertical-align: top; }
+.ans { margin-top: 1mm; }
+.solbox { margin-top: 1.5mm; padding: 1.5mm 3mm; border-left: 2px solid #000; background: #f6f6f6; font-size: .92em; overflow-wrap: break-word; }
+.solbox p { margin: 0 0 .25em; }
+.solbox img { max-width: 100%; max-height: calc(var(--ih) * var(--k)); height: auto; }
+.solbox .sl { font-weight: 700; font-size: .9em; text-transform: uppercase; letter-spacing: .5px; margin-bottom: .5mm; }
+.solp { padding-left: calc(2.5em + 1.2mm); }
+.solp .solbox { margin: 0; padding: .3mm 3mm; }
+.solp .solbox.first { padding-top: 1.5mm; }
+.solp .solbox.last { padding-bottom: 1.5mm; }
+.solp.last { padding-bottom: calc(3mm * var(--k)); }
+table.key { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .92em; }
+table.key th, table.key td { border: .7px solid #444; padding: 1mm 2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+table.key.krow td { border-top: 0; }
 table.key th { background: #eee; }
 table.key td p { display: inline; margin: 0; }
+.kwrap.kend { padding-bottom: 4mm; }
 .kq { white-space: nowrap; font-weight: 700; }
-.wish { text-align: center; font-style: italic; font-weight: 700; margin-top: 6mm; }
-mjx-container { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.wish { text-align: center; font-style: italic; font-weight: 700; padding-top: calc(4mm * var(--k)); }
+mjx-container { overflow: visible !important; }
 mjx-container svg { fill: currentColor; stroke: currentColor; stroke-width: 0; }
-mjx-container[display="true"] { display: block; text-align: center; margin: 1mm 0; }
-body.preview { background: #fff; }
-body.preview .sheet { margin: 0 auto; box-shadow: none; }
+mjx-container[display="true"] { display: block; text-align: center; margin: .6mm 0 !important; }
+body.preview { background: #e9ecf1; }
+body.preview .page { margin: 0 auto 12px; }
 @media print {
   html, body { background: #fff; }
-  .bar { display: none !important; }
-  .sheet { margin: 0; max-width: none; width: auto; box-shadow: none; }
-  mjx-container { overflow: visible; }
+  .bar, .mz, #src { display: none !important; }
+  body.nopag #src { display: block !important; }
+  .page { margin: 0; box-shadow: none; }
 }`;
+
+  /* Runs inside the printed document (inlined with toString, so it must not use outside variables
+     or the text "</"). It moves the blocks from #src onto fixed A4 pages: in 2-column mode each
+     run of questions between section headings becomes balanced column "bands". With cfg.pages set,
+     it shrinks text, gaps and diagrams (--k) until the paper fits that many pages. */
+  function paginate(cfg) {
+    var d = document, body = d.body;
+    var pagesEl = d.getElementById('pages'), src = d.getElementById('src');
+    var flow = src.querySelector('.flow'), hdr = src.querySelector('.hdrblk');
+    var gc = d.getElementById('MJX-SVG-global-cache');
+    if (gc && src.contains(gc)) body.appendChild(gc);
+    function el(tag, cls) { var e = d.createElement(tag); if (cls) e.className = cls; return e; }
+    function rh(e) { return e.getBoundingClientRect().height; }
+
+    // Long questions are cut at paragraph / list-item boundaries so they can continue on the next
+    // page, instead of moving whole to a new page and leaving the bottom of this one empty.
+    var BLOCK = /^(P|DIV|OL|UL|TABLE|PRE|BLOCKQUOTE|H[1-6]|FIGURE|CENTER|DL|HR|IMG|MJX-CONTAINER)$/;
+    function isBlock(n) {
+      if (n.nodeType !== 1 || !BLOCK.test(n.tagName)) return false;
+      if (n.tagName === 'MJX-CONTAINER') return n.getAttribute('display') === 'true';
+      return true;
+    }
+    // The pieces of a container's content, or null when it has loose inline content (no cut).
+    // dry = only count: nothing is moved, so a question that is not cut stays exactly as it was.
+    function pieces(box, dry) {
+      var kids = [].slice.call(box.childNodes).filter(function (n) {
+        return n.nodeType === 1 || (n.nodeType === 3 && n.textContent.trim());
+      });
+      if (!kids.length || !kids.every(isBlock)) return null;
+      var out = [];
+      kids.forEach(function (c) { out = out.concat(expand(c, dry)); });
+      return out;
+    }
+    function expand(c, dry) {
+      if (c.tagName === 'DIV' && !c.classList.contains('opts')) {
+        var sub = pieces(c, dry);
+        if (!sub || sub.length < 2) return [c];
+        if (dry) return sub;
+        return sub.map(function (p) { var w = c.cloneNode(false); w.removeAttribute('id'); w.appendChild(p); return w; });
+      }
+      if ((c.tagName === 'OL' || c.tagName === 'UL') && c.children.length > 1 &&
+          [].every.call(c.childNodes, function (n) { return n.tagName === 'LI' || (n.nodeType !== 1 && !n.textContent.trim()); })) {
+        var lis = [].slice.call(c.children), st = parseInt(c.getAttribute('start'), 10) || 1;
+        if (dry) return lis;
+        return lis.map(function (li, i) {
+          var l = c.cloneNode(false);
+          if (c.tagName === 'OL') l.setAttribute('start', String(st + i));
+          if (i) l.classList.add('qlc');
+          if (i < lis.length - 1) l.classList.add('qlo');
+          l.appendChild(li);
+          return l;
+        });
+      }
+      return [c];
+    }
+    function splitQ(b, out) {
+      var qb = b.querySelector(':scope > .qb');
+      function group(ps) {
+        var gs = [];
+        ps.forEach(function (p) {
+          // MCQ options stay with the line before them.
+          if (p.classList && p.classList.contains('opts') && gs.length) gs[gs.length - 1].push(p);
+          else gs.push([p]);
+        });
+        return gs;
+      }
+      var dry = qb && pieces(qb, true);
+      if (!dry || group(dry).length < 4) return false;
+      var groups = group(pieces(qb, false));
+      // First and last chunks hold two pieces each, so no single line is left alone on a page.
+      var n = groups.length, chunks = [groups[0].concat(groups[1])];
+      for (var g = 2; g < n - 2; g++) chunks.push(groups[g]);
+      chunks.push(groups[n - 2].concat(groups[n - 1]));
+      qb.textContent = '';
+      chunks[0].forEach(function (p) { qb.appendChild(p); });
+      b.classList.add('qsplit');
+      out.push(b);
+      var sub = b.classList.contains('sub');
+      for (var c = 1; c < chunks.length; c++) {
+        var q = el('div', 'q qc' + (sub ? ' sub' : '') + (c === chunks.length - 1 ? ' qend' : ''));
+        q.appendChild(el('div', 'qn'));
+        var nb = el('div', 'qb');
+        chunks[c].forEach(function (p) { nb.appendChild(p); });
+        q.appendChild(nb);
+        out.push(q);
+      }
+      return true;
+    }
+
+    // 1. Split long questions, solutions and answer-key tables into smaller blocks.
+    var list = [];
+    [].slice.call(flow.children).forEach(function (b) {
+      if (b.matches('.q') && !b.matches('.q.sol') && splitQ(b, list)) return;
+      var box = b.matches('.q.sol') ? b.querySelector('.solbox') : null;
+      if (box) {
+        var lab = box.querySelector('.sl');
+        var kids = [].slice.call(box.childNodes).filter(function (n) {
+          return n !== lab && n.nodeType !== 8 && !(n.nodeType === 3 && !n.textContent.trim());
+        });
+        box.remove();
+        b.setAttribute('data-keep', 'next');
+        list.push(b);
+        if (!kids.length) kids = [d.createTextNode('')];
+        kids.forEach(function (k, i) {
+          var last = i === kids.length - 1;
+          var part = el('div', 'solp' + (last ? ' last' : ''));
+          var inner = el('div', 'solbox' + (i === 0 ? ' first' : '') + (last ? ' last' : ''));
+          if (i === 0 && lab) inner.appendChild(lab);
+          inner.appendChild(k);
+          part.appendChild(inner);
+          list.push(part);
+        });
+        return;
+      }
+      if (b.matches('table.key')) {
+        var head = b.tHead, cg = b.querySelector('colgroup');
+        var rows = b.tBodies[0] ? [].slice.call(b.tBodies[0].rows) : [];
+        if (!rows.length) { list.push(b); return; }
+        rows.forEach(function (row, i) {
+          var t = el('table', 'key' + (i ? ' krow' : ''));
+          if (cg) t.appendChild(cg.cloneNode(true));
+          if (!i && head) t.appendChild(head);
+          var tb = el('tbody');
+          tb.appendChild(row);
+          t.appendChild(tb);
+          var w = el('div', 'kwrap' + (i === rows.length - 1 ? ' kend' : ''));
+          w.appendChild(t);
+          list.push(w);
+        });
+        return;
+      }
+      list.push(b);
+    });
+
+    // 2. Glue headings to the block after them.
+    var blocks = [];
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i], g = null, cur = b;
+      while (cur.getAttribute('data-keep') === 'next' && !cur.hasAttribute('data-span') &&
+             i + 1 < list.length && !list[i + 1].hasAttribute('data-span')) {
+        if (!g) { g = el('div', 'glue'); g.appendChild(cur); }
+        cur = list[++i];
+        g.appendChild(cur);
+      }
+      blocks.push(g || b);
+    }
+    blocks.forEach(function (b) {
+      b.classList.add('blk');
+      b._full = cfg.cols === 1 || b.hasAttribute('data-span');
+      flow.appendChild(b);
+    });
+
+    // 3. An off-screen page used to measure blocks at the real widths.
+    var mz = el('div', 'page mz' + (cfg.border ? ' bordered' : ''));
+    var mpin = el('div', 'pin'), mpc = el('div', 'pc'), mfull = el('div'), mband = el('div', 'band');
+    var mcol = el('div', 'col r');
+    mband.appendChild(el('div', 'col l'));
+    mband.appendChild(mcol);
+    mpc.appendChild(mfull);
+    mpc.appendChild(mband);
+    mpin.appendChild(mpc);
+    mz.appendChild(mpin);
+    body.appendChild(mz);
+
+    // Shrink equations, tables, images and code that are wider than their column.
+    function fixWide(b) {
+      var els = b.querySelectorAll('mjx-container, img, table, pre, svg');
+      for (var q = 0; q < els.length; q++) {
+        var e = els[q], tag = e.tagName.toLowerCase();
+        if (tag === 'svg' && e.closest('mjx-container')) continue;
+        var box = e.parentElement;
+        while (box && box !== b && /^inline/.test(getComputedStyle(box).display)) box = box.parentElement;
+        if (!box) continue;
+        var cs = getComputedStyle(box);
+        var avail = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        var inner = tag === 'mjx-container' ? (e.querySelector('svg') || e) : e;
+        var w = Math.max(inner.getBoundingClientRect().width, e.scrollWidth || 0);
+        if (avail > 20 && w > avail + 0.5) {
+          e.style.zoom = Math.max(0.3, avail / w).toFixed(3);
+          e.setAttribute('data-z', '1');
+        }
+      }
+      // Anything else still wider than its box (nowrap text, wide inline blocks): shrink the
+      // innermost overflowing block first, so its parents stop overflowing too.
+      var all = b.querySelectorAll('p, li, div, td, th, span');
+      for (var r = all.length - 1; r >= 0; r--) {
+        var x = all[r];
+        if (x.closest('mjx-container') || x.hasAttribute('data-z')) continue;
+        var dsp = getComputedStyle(x).display;
+        if (/^inline($|-flex|-grid)?$/.test(dsp) && dsp !== 'inline-block') continue;
+        if (x.clientWidth > 20 && x.scrollWidth > x.clientWidth + 1) {
+          x.style.zoom = Math.max(0.3, x.clientWidth / x.scrollWidth).toFixed(3);
+          x.setAttribute('data-z', '1');
+        }
+      }
+    }
+
+    function run(k) {
+      body.style.setProperty('--k', String(k));
+      [].forEach.call(d.querySelectorAll('[data-z]'), function (e) { e.style.zoom = ''; e.removeAttribute('data-z'); });
+      src.insertBefore(hdr, flow);
+      blocks.forEach(function (b) { flow.appendChild(b); });
+      pagesEl.textContent = '';
+
+      var H = mpc.clientHeight - 2;
+      mfull.appendChild(hdr);
+      var hH = rh(hdr);
+      var hs = blocks.map(function (b) {
+        (b._full ? mfull : mcol).appendChild(b);
+        fixWide(b);
+        var h = rh(b);
+        if (h > H) {
+          b.style.zoom = Math.max(0.45, H / h).toFixed(3);
+          b.setAttribute('data-z', '1');
+          h = rh(b);
+        }
+        return h;
+      });
+
+      var pages = 0, pc = null, rem = 0, fresh = true;
+      function newPage() {
+        var pg = el('div', 'page' + (cfg.border ? ' bordered' : ''));
+        if (cfg.wm) pg.insertAdjacentHTML('beforeend', cfg.wm);
+        var pin = el('div', 'pin');
+        pc = el('div', 'pc');
+        pin.appendChild(pc);
+        pg.appendChild(pin);
+        pagesEl.appendChild(pg);
+        pages++;
+        rem = H;
+        fresh = true;
+      }
+      function put(node, h) { pc.appendChild(node); rem -= h; fresh = false; }
+
+      newPage();
+      put(hdr, hH);
+      var n = blocks.length, x, i = 0;
+      while (i < n) {
+        if (blocks[i]._full) {
+          var need = hs[i];
+          if (blocks[i].getAttribute('data-keep') === 'next' && i + 1 < n) need += Math.min(hs[i + 1], H / 4);
+          if (need > rem && !fresh) newPage();
+          put(blocks[i], hs[i]);
+          i++;
+          continue;
+        }
+        var j = i;
+        while (j < n && !blocks[j]._full) j++;
+        while (i < j) {
+          var a = i, sl = 0;
+          while (a < j && sl + hs[a] <= rem) { sl += hs[a]; a++; }
+          if (a === i) {
+            if (!fresh) { newPage(); continue; }
+            a = i + 1;
+          }
+          var c = a, sr = 0;
+          while (c < j && sr + hs[c] <= rem) { sr += hs[c]; c++; }
+          var split = a, end = c;
+          if (c === j) {
+            // Everything left fits on this page: split it so both columns are about equal.
+            var tot = 0;
+            for (x = i; x < j; x++) tot += hs[x];
+            var best = Infinity, acc = 0;
+            for (x = i; x <= j; x++) {
+              var m = Math.max(acc, tot - acc);
+              if (m <= best + 0.5) { if (m < best) best = m; split = x; }
+              if (x < j) acc += hs[x];
+            }
+          }
+          var band = el('div', 'band'), L = el('div', 'col l'), R = el('div', 'col r'), hl = 0, hr = 0;
+          for (x = i; x < split; x++) { L.appendChild(blocks[x]); hl += hs[x]; }
+          for (x = split; x < end; x++) { R.appendChild(blocks[x]); hr += hs[x]; }
+          band.appendChild(L);
+          band.appendChild(R);
+          put(band, Math.max(hl, hr));
+          i = end;
+          if (i < j) newPage();
+        }
+      }
+      return pages;
+    }
+
+    var kmin = Math.max(0.6, 8 / (cfg.fs || 11.5));
+    var k = 1, pages = run(k);
+    if (cfg.pages > 0) {
+      while (pages > cfg.pages && k > kmin + 0.001) {
+        k = Math.max(kmin, k - 0.04);
+        pages = run(k);
+      }
+    }
+    mz.remove();
+    var msg = pages + (pages === 1 ? ' page' : ' pages');
+    if (cfg.pages > 0) {
+      msg += pages <= cfg.pages
+        ? (k < 1 ? ' · shrunk to ' + Math.round(k * 100) + '% to fit' : '')
+        : ' · could not fit in ' + cfg.pages + ' even at the smallest size (try Compact or 2 Column)';
+    }
+    return msg;
+  }
 
   function buildDoc(kind, ctx, opts) {
     const o = opts || {};
     const pr = ctx.profile;
-    const label = kind === 'key' ? 'Answer Key' : kind === 'sol' ? 'Solutions' : '';
-    const body = kind === 'key' ? keyBody(ctx) : kind === 'sol' ? solBody(ctx) : qpBody(ctx);
+    LANG = ctx.lang || 'en';
+    const hi = LANG === 'hi';
+    const label = kind === 'key' ? tr('Answer Key') : kind === 'sol' ? tr('Solutions') : '';
+    const part = kind === 'key' ? keyBody(ctx) : kind === 'sol' ? solBody(ctx) : qpBody(ctx);
     const title = fileTitle(ctx, kind);
     let wm = '';
     if (pr.watermark === 'logo' && pr.logoImg) wm = '<div class="wm"><img src="' + pr.logoImg + '" alt=""></div>';
     else if (pr.watermark === 'text' && (pr.watermarkText || pr.instituteName)) wm = '<div class="wm"><span>' + esc(pr.watermarkText || pr.instituteName) + '</span></div>';
     const math = !!ctx.math;
+    const dens = DENSITY[ctx.paper.density] ? ctx.paper.density : 'normal';
+    const cols = kind === 'qp' && ctx.paper.twoCol ? 2 : 1;
+    const cfg = { cols, fs: DENSITY[dens], pages: kind === 'qp' ? (Number(ctx.paper.pages) || 0) : 0, border: !!pr.border, wm, hi };
+    // Devanagari font for Hindi papers; Latin text (formulas, units) stays in Times.
+    const fontLink = hi ? '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+Devanagari:wght@400;700&display=swap">' : '';
     const mjConfig = math ? `<script>window.MathJax={loader:{load:['input/tex','input/asciimath','[tex]/mhchem','output/svg']},tex:{packages:{'[+]':['mhchem']},inlineMath:[['$','$'],['\\\\(','\\\\)']],displayMath:[['$$','$$'],['\\\\[','\\\\]']]},asciimath:{delimiters:[['\`','\`']]},svg:{fontCache:'global'},options:{ignoreHtmlClass:'tex2jax_ignore',processHtmlClass:'tex2jax_process',skipHtmlTags:['script','noscript','style','textarea','pre','code']}};<\/script><script src="${MATHJAX_SRC}" async><\/script>` : '';
-    const bar = o.preview ? '' : `<div class="bar"><div><b>${esc(title)}</b><div class="tip" id="st">Rendering questions…</div></div><div style="display:flex;gap:8px;align-items:center;"><span class="tip">In the print dialog choose <b>Save as PDF</b> · turn off “Headers and footers”</span><button onclick="window.print()">Print / Save PDF</button><button class="ghost" onclick="window.close()">Close</button></div></div>`;
+    const bar = o.preview ? '' : `<div class="bar"><div><b>${esc(title)}</b><div class="tip" id="st">Rendering questions…</div></div><div style="display:flex;gap:8px;align-items:center;"><span class="tip">In the print dialog choose <b>Save as PDF</b>, paper A4, margins <b>None</b></span><button onclick="window.print()">Print / Save PDF</button><button class="ghost" onclick="window.close()">Close</button></div></div>`;
     const ready = `<script>(function(){var AUTO=${o.autoprint ? 'true' : 'false'},MJ=${math ? 'true' : 'false'};
+var CFG=${JSON.stringify(cfg).replace(/</g, '\\u003c')};
+var PAGINATE=${paginate.toString()};
 function imgs(){var l=[].slice.call(document.images);return Promise.all(l.map(function(i){i.loading='eager';return i.complete?1:new Promise(function(r){i.onload=i.onerror=r;});}));}
 function mj(){if(!MJ)return Promise.resolve();return new Promise(function(res){var t=0;(function w(){if(window.MathJax&&MathJax.startup&&MathJax.startup.promise){MathJax.startup.promise.then(res,res);}else if(t++<150){setTimeout(w,100);}else{res();}})();});}
-function done(){var s=document.getElementById('st');if(s)s.textContent='Ready — tap Print / Save PDF';document.body.classList.add('ready');if(AUTO)setTimeout(function(){window.print();},350);}
-var fired=false;function go(){if(fired)return;fired=true;Promise.race([Promise.all([imgs(),mj()]),new Promise(function(r){setTimeout(r,15000);})]).then(done);}
+function fonts(){if(!document.fonts||!document.fonts.ready)return Promise.resolve();var l=CFG.hi&&document.fonts.load?Promise.all([document.fonts.load('400 1em "Noto Serif Devanagari"','अ'),document.fonts.load('700 1em "Noto Serif Devanagari"','अ')]).catch(function(){}):Promise.resolve();return l.then(function(){return document.fonts.ready;}).catch(function(){});}
+function layout(){var m='';try{m=PAGINATE(CFG);}catch(e){console.error(e);document.body.classList.add('nopag');}return m;}
+function done(m){var s=document.getElementById('st');if(s)s.textContent='Ready'+(m?' — '+m:'')+' · tap Print / Save PDF';document.body.classList.add('ready');if(AUTO)setTimeout(function(){window.print();},350);}
+var fired=false;function go(){if(fired)return;fired=true;Promise.race([Promise.all([imgs(),mj()]),new Promise(function(r){setTimeout(r,15000);})]).then(fonts).then(function(){done(layout());});}
 if(document.readyState==='complete')go();else window.addEventListener('load',go);})();<\/script>`;
-    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${DOC_CSS}</style>${mjConfig}</head>` +
-      `<body class="${o.preview ? 'preview' : ''}">${glyphDefs(body)}${bar}<div class="sheet${pr.border ? ' bordered' : ''}">${wm}<div class="content ${math ? 'tex2jax_process' : 'tex2jax_ignore'}">${headerHtml(Object.assign({}, ctx, { kind }), label)}${body}</div></div>${ready}</body></html>`;
+    return `<!DOCTYPE html><html lang="${hi ? 'hi' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>${fontLink}<style>${DOC_CSS}</style>${mjConfig}</head>` +
+      `<body class="dens-${dens} cols${cols}${hi ? ' lang-hi' : ''}${o.preview ? ' preview' : ''}">${glyphDefs(part.head + part.flow)}${bar}<div id="pages"></div>` +
+      `<div id="src" class="${math ? 'tex2jax_process' : 'tex2jax_ignore'}"><div class="hdrblk">${headerHtml(Object.assign({}, ctx, { kind }), label)}${part.head}</div><div class="flow">${part.flow}</div></div>${ready}</body></html>`;
   }
 
   function fileTitle(ctx, kind) {
@@ -587,16 +1156,23 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
 
   function makeCtx(items, paper) {
     const st = app().stream;
+    LANG = paperLang(paper);
+    const resolved = resolvePaper(items, paper);
+    let hiMissing = 0;
+    if (LANG === 'hi') for (const b of resolved.blocks) for (const e of b.entries) if (!hiOf(e.q)) hiMissing++;
     return {
       paper,
       profile,
-      resolved: resolvePaper(items, paper),
+      resolved,
+      lang: LANG,
+      hiMissing,
       subject: subjectTitle(st, S ? S.subj : st.defaultSubj),
       math: app().streamAllowsMathJax(app().streamId)
     };
   }
 
-  async function withTextbook(items) {
+  async function withTextbook(items, paper) {
+    if (paperLang(paper || (S && S.paper)) === 'hi' && app().ensureHindiLoaded) await app().ensureHindiLoaded(app().streamId);
     if (items.some(i => i.src === 'tb') && !tbLoaded()) await app().ensureTextbookLoaded(app().streamId);
     // MHT CET keeps question HTML in shards; load it before the paper is built.
     if (app().ensureQuestionHtml) await app().ensureQuestionHtml(items.map(i => (lookup(i.uid) || {}).q).filter(Boolean));
@@ -644,9 +1220,10 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     // Open the window synchronously (inside the click) so pop-up blockers allow it.
     const w = mode === 'html' ? null : window.open('', '_blank');
     if (w) { try { w.document.write('<p style="font:14px system-ui;padding:20px">Preparing paper…</p>'); } catch (_) {} }
-    await withTextbook(its);
+    await withTextbook(its, pp);
     const ctx = makeCtx(its, pp);
     if (ctx.resolved.missing) toast(ctx.resolved.missing + ' question(s) no longer exist in the dataset and were skipped.', 'err');
+    if (ctx.hiMissing) toast(ctx.hiMissing + ' question(s) are not translated into Hindi yet and print in English.', 'err');
     if (!items && pp.saveOnDownload) savePaper(true);
     if (mode === 'html' || !w) {
       const html = buildDoc(kind, ctx, { autoprint: false });
@@ -671,7 +1248,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   function savePaper(silent) {
     if (!S.items.length) { if (!silent) toast('Nothing to save yet.', 'err'); return; }
     const papers = loadPapers();
-    const t = totals(S.items);
+    const t = paperTotals(S.items, S.paper);
     const rec = {
       id: S.editingId || ('p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
       stream: S.sid,
@@ -681,7 +1258,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
       updatedAt: Date.now(),
       count: t.count,
       marks: t.marks,
-      items: S.items.map(i => ({ uid: i.uid, src: i.src, marks: i.marks, sec: i.sec })),
+      items: S.items.map(i => Object.assign({ uid: i.uid, src: i.src, marks: i.marks, sec: i.sec }, i.part ? { part: i.part } : {})),
       paper: Object.assign({}, S.paper)
     };
     const ix = papers.findIndex(p => p.id === rec.id);
@@ -697,6 +1274,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
 
   function loadIntoDraft(rec, duplicate) {
     S.items = rec.items.map(i => Object.assign({}, i));
+    syncPyqSecs(S.items);
     S.paper = Object.assign(newPaperSettings(subjectTitle(app().stream, rec.subj)), rec.paper || {});
     if (rec.subj && app().stream.subjects[rec.subj]) S.subj = rec.subj;
     S.editingId = duplicate ? null : rec.id;
@@ -742,7 +1320,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   }
 
   function footerBar() {
-    const t = totals(S.items);
+    const t = paperTotals(S.items, S.paper);
     const back = S.ui.step === 'settings' ? `<button class="btn sm" onclick="PaperGen.go('select')">Back</button>`
       : S.ui.step === 'download' ? `<button class="btn sm" onclick="PaperGen.go('settings')">Back</button>` : '';
     const next = S.ui.step === 'select' ? `<button class="btn sm primary" onclick="PaperGen.go('settings')" ${t.count ? '' : 'disabled'}>Next ${app().ICONS.arrow}</button>`
@@ -908,6 +1486,14 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   function renderSelectedList() {
     const marksSel = (it, i) => `<select class="pg-marks" onclick="event.stopPropagation()" onchange="PaperGen.setMarks(${i},this.value)">${MARK_CHOICES.concat(MARK_CHOICES.includes(Number(it.marks)) ? [] : [Number(it.marks)]).sort((a, b) => a - b).map(m =>
       `<option value="${m}" ${Number(it.marks) === m ? 'selected' : ''}>${fmtM(m)} M</option>`).join('')}</select>`;
+    const partSel = (it, i, extra) => {
+      const opts = [['', 'Part –'], ['A', 'Part (A)'], ['B', 'Part (B)']];
+      const xl = extra ? secLayout(extra) : null;
+      if (extra) opts.push(['X', xl && xl.q ? 'Q.' + xl.q : secInfo(extra).name]);
+      const cur = extra && it.sec === extra ? 'X' : (it.part || '');
+      return `<select class="pg-marks pg-part" title="Board question part: (A) or (B), each with its own “any N”${extra ? ', or the separate ' + esc(xl && xl.q ? 'Q.' + xl.q : secInfo(extra).name) : ''}" onclick="event.stopPropagation()" onchange="PaperGen.setPart(${i},this.value)">${opts.map(([v, l]) =>
+        `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    };
     const groups = new Map();
     S.items.forEach((it, i) => { const k = it.sec; if (!groups.has(k)) groups.set(k, []); groups.get(k).push({ it, i }); });
     const order = sections().map(s => s[0]).filter(k => groups.has(k)).concat(Array.from(groups.keys()).filter(k => !hasSec(k)));
@@ -916,8 +1502,10 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     if (!S.items.length) return html + '<div class="panel pg-note">No questions selected yet. Open a chapter and tap questions to add them.</div>';
     for (const k of order) {
       const list = groups.get(k);
-      const t = totals(list.map(x => x.it));
-      html += `<div class="sec-head pg-sechead"><span>${esc(secInfo(k).name)}</span><span class="mono">${t.count} Q · ${fmtM(t.marks)}M</span></div>`;
+      html += `<div class="sec-head pg-sechead"><span>${esc(secInfo(k).name)}</span><span class="mono">${secSummary(k, list.map(x => x.it))}</span></div>`;
+      const home = homeOf(k);
+      const splittable = S.paper.groupSections && (canSplit(k) || !!home);
+      const extra = extraOf(home || k);
       for (const { it, i } of list) {
         const h = lookup(it.uid);
         if (!h) { html += `<div class="panel pg-note">Missing question ${esc(it.uid)} <button class="btn sm" onclick="PaperGen.remove(${i})">Remove</button></div>`; continue; }
@@ -926,7 +1514,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         html += `<div class="pg-sel ${mathCls}">
           <div class="pg-sel-body"><div class="pg-sel-meta"><span class="tag">${src}</span><span class="tag">${esc(chapterName(q.chapter_id))}</span></div>
           <div class="q-prompt">${wantHtml(q) ? SKEL : q.prompt_html || '<p>' + esc(q.prompt_text) + '</p>'}</div></div>
-          <div class="pg-sel-act">${marksSel(it, i)}
+          <div class="pg-sel-act">${marksSel(it, i)}${splittable ? partSel(it, i, extra) : ''}
             <div class="pg-sel-btns"><button class="btn sm" title="Move up" onclick="PaperGen.move(${i},-1)">↑</button><button class="btn sm" title="Move down" onclick="PaperGen.move(${i},1)">↓</button><button class="btn sm pg-del" title="Remove" onclick="PaperGen.remove(${i})">✕</button></div>
           </div>
         </div>`;
@@ -954,7 +1542,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   }
   function chapterTestBlueprint() {
     const out = {};
-    const def = { mcq: isCet() ? 25 : 5, vsa: 5, sa2: 5, sa3: 3, la4: 2, mcq_g: 5, coding: 1, ext: 1, app: 1, ws: 2, novel: 3 };
+    const def = { mcq: isCet() ? 25 : 5, vsa: 5, sa2: 5, sa3: 3, la4: 2, sa5: 1, mcq_g: 5, coding: 1, ext: 1, app: 1, ws: 2, novel: 3 };
     for (const s of sections()) out[s[0]] = def[s[0]] != null ? def[s[0]] : 3;
     return out;
   }
@@ -995,17 +1583,77 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   function radio(name, val, cur, label) { return `<label class="pg-radio"><input type="radio" name="${name}" ${cur === val ? 'checked' : ''} onchange="PaperGen.set('${name}','${val}')"> <span>${label}</span></label>`; }
   function check(key, cur, label) { return `<label class="pg-check-l"><input type="checkbox" ${cur ? 'checked' : ''} onchange="PaperGen.set('${key}',this.checked)"> <span>${label}</span></label>`; }
 
+  // Section header in the Selected list: "8 Q · any 5 · 10M", or per part when the question is split.
+  function secSummary(k, its) {
+    const notes = S.paper.groupSections ? (S.paper.secNotes || {}) : {};
+    if (S.paper.groupSections && hasParts(S.items, k)) {
+      let tot = 0;
+      const bits = ['A', 'B'].map(p => {
+        const pm = its.filter(it => itemPart(it) === p).map(it => Number(it.marks) || 0);
+        if (!pm.length) return '';
+        const sm = sectionMarks(pm, notes[k + ':' + p]);
+        tot += sm.total;
+        return '(' + p + ') ' + sm.count + ' Q' + (sm.attempt ? ' any ' + sm.attempt : '');
+      }).filter(Boolean);
+      return esc(bits.join(' · ') + ' · ' + fmtM(Math.round(tot * 10) / 10) + 'M');
+    }
+    const sm = sectionMarks(its.map(it => Number(it.marks) || 0), notes[k]);
+    return esc(sm.count + ' Q' + (sm.attempt ? ' · any ' + sm.attempt : '') + ' · ' + fmtM(sm.total) + 'M');
+  }
+
+  /* Board pattern: "Attempt any N" from the stream's sections, and for SSC split questions the
+     (A)/(B) parts: questions matching the part (A) keyword go to (A), the rest to (B). */
+  function applyBoardPattern() {
+    const notes = Object.assign({}, S.paper.secNotes);
+    for (const s of sections()) { const h = attemptHint(s[0]); if (h) notes[s[0]] = h; }
+    const titles = Object.assign({}, S.paper.secTitles);
+    for (const k of Object.keys(SSC_PARTS[app().streamId] || {})) {
+      const c = partsCfg(k);
+      const its = S.items.filter(it => it.sec === k);
+      if (!its.length) continue;
+      for (const it of its) {
+        const h = lookup(it.uid);
+        const txt = h ? String(h.q.prompt_text || '') + ' ' + String(h.q.prompt_html || '').replace(/<[^>]+>/g, ' ') : '';
+        it.part = c.A.re && c.A.re.test(txt) ? 'A' : 'B';
+      }
+      for (const p of ['A', 'B']) {
+        notes[k + ':' + p] = 'Attempt any ' + c[p].any;
+        titles[k + ':' + p] = c[p].title;
+      }
+    }
+    S.paper.secNotes = notes;
+    S.paper.secTitles = titles;
+  }
+
+  // "12 selected · any 8 count · 8 × 2 = 16 marks" under a section's instruction field.
+  function secMarksHint(key) {
+    const [k, p] = key.split(':');
+    const ms = S.items.filter(i => i.sec === k && (!p || itemPart(i) === p)).map(i => Number(i.marks) || 0);
+    const note = (S.paper.secNotes || {})[key] || '';
+    const sm = sectionMarks(ms, note);
+    const asked = attemptOf(note);
+    let txt = sm.count + ' selected · ';
+    if (sm.attempt) txt += 'any ' + sm.attempt + ' count · ' + (sm.uniform != null ? sm.attempt + ' × ' + fmtM(sm.uniform) + ' = ' : '') + fmtM(sm.total) + ' marks';
+    else txt += 'all compulsory · ' + fmtM(sm.total) + ' marks' + (asked ? ' (“any ' + asked + '” needs more than ' + asked + ' questions)' : '');
+    return esc(txt);
+  }
+
   function renderSettings() {
     const p = S.paper;
     const usedSecs = sections().map(s => s[0]).filter(k => S.items.some(i => i.sec === k));
     const secNotes = p.groupSections && usedSecs.length ? usedSecs.map(k =>
-      field(esc(secInfo(k).name), `<input type="text" placeholder="e.g. ${esc(attemptHint(k) || 'Attempt any 3')}" value="${esc((p.secNotes || {})[k] || '')}" oninput="PaperGen.setSecNote('${esc(k)}',this.value)">`)).join('') : '';
+      hasParts(S.items, k) ? ['A', 'B'].filter(pp => S.items.some(it => it.sec === k && itemPart(it) === pp)).map(pp => {
+        const key = k + ':' + pp, c = partsCfg(k);
+        return field(esc(secInfo(k).name) + ' (' + pp + ')', `<input type="text" placeholder="Title, e.g. ${esc(partTitle({}, k, pp))}" value="${esc((p.secTitles || {})[key] || '')}" oninput="PaperGen.setSecTitle('${esc(key)}',this.value)">` +
+          `<input type="text" placeholder="e.g. Attempt any ${c && c[pp] ? c[pp].any : 2}" value="${esc((p.secNotes || {})[key] || '')}" oninput="PaperGen.setSecNote('${esc(key)}',this.value)"><div class="pg-hint" id="pgSecM-${esc(key)}">${secMarksHint(key)}</div>`);
+      }).join('') :
+      field(esc(secInfo(k).name), `<input type="text" placeholder="e.g. ${esc(attemptHint(k) || 'Attempt any 3')}" value="${esc((p.secNotes || {})[k] || '')}" oninput="PaperGen.setSecNote('${esc(k)}',this.value)"><div class="pg-hint" id="pgSecM-${esc(k)}">${secMarksHint(k)}</div>`)).join('') : '';
     const imgBox = (key, label, hint) => {
       const v = profile[key];
       return v ? `<div class="pg-img"><img src="${v}" alt=""><button class="btn sm" onclick="PaperGen.clearImg('${key}')">Remove</button></div>`
         : `<label class="pg-upload"><input type="file" accept="image/*" onchange="PaperGen.upload('${key}',this)"><span class="pg-plus">+</span><span>${label}<small>${hint}</small></span></label>`;
     };
-    const t = totals(S.items);
+    const t = paperTotals(S.items, S.paper);
     return `<div class="pg-settings">
       <div class="pg-form">
         <div class="pg-group"><div class="pg-group-t">Institute <small>saved on this device for every paper</small></div>
@@ -1024,7 +1672,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
           ${field('Date', `<input type="date" value="${esc(p.date)}" onchange="PaperGen.set('date',this.value)">`)}
           ${field('Time', `<input type="text" placeholder="3 Hours" value="${esc(p.duration)}" oninput="PaperGen.set('duration',this.value)">`)}
           ${field('', check('hideDateTime', p.hideDateTime, 'Hide Date &amp; Time'))}
-          ${field('Total Marks', `<div class="pg-static">${fmtM(t.marks)} <small>(${t.count} questions — change marks in “Selected”)</small></div>`)}
+          ${field('Total Marks', `<div class="pg-static"><span id="pgTotalM">${fmtM(t.marks)}</span> <small>(${t.count} questions — change marks in “Selected”)</small></div>`)}
         </div>
         <div class="pg-group"><div class="pg-group-t">Layout</div>
           ${field('Number Start', `<select onchange="PaperGen.set('numStart',this.value)">${Array.from({ length: 30 }, (_, i) => i + 1).map(n => `<option ${Number(p.numStart) === n ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}
@@ -1035,7 +1683,10 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
             ${check('hideMarks', p.hideMarks, 'Hide marks')}
             ${check('shuffleOpts', p.shuffleOpts, 'Shuffle MCQ options (Sets B–D)')}
           </div>
-          ${secNotes ? `<div class="pg-sub-t">Section instructions</div>${secNotes}` : ''}
+          ${hindiAllowed() ? field('Paper Language', `<select onchange="PaperGen.set('lang',this.value)"><option value="en" ${paperLang(p) === 'en' ? 'selected' : ''}>English</option><option value="hi" ${paperLang(p) === 'hi' ? 'selected' : ''}>हिंदी (Hindi medium)</option></select><div class="pg-hint">${app().streamHasHindi && app().streamHasHindi(app().streamId) ? 'Choose questions in English; the paper, answer key and solutions print in Hindi.' : 'Hindi translations are not added yet: run <code>python3 scripts/translate-hindi.py</code>. Until then questions print in English.'}</div>`) : ''}
+          ${field('Text Size', `<select onchange="PaperGen.set('density',this.value)">${[['normal', 'Normal'], ['compact', 'Compact'], ['tight', 'Extra compact']].map(([v, l]) => `<option value="${v}" ${(p.density || 'normal') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="pg-hint">Compact uses smaller text, tighter spacing and smaller diagrams.</div>`)}
+          ${field('Fit to Pages', `<select onchange="PaperGen.set('pages',Number(this.value))">${[0, 1, 2, 3, 4, 5, 6, 8].map(n => `<option value="${n}" ${Number(p.pages || 0) === n ? 'selected' : ''}>${n ? n + (n > 1 ? ' pages' : ' page') : 'Auto'}</option>`).join('')}</select><div class="pg-hint">Shrinks text and diagrams step by step until the paper fits in this many pages.</div>`)}
+          ${secNotes ? `<div class="pg-sub-t">Section instructions <button class="pg-link" onclick="PaperGen.fillBoardNotes()" title="Fill “Attempt any N” for every section from the board pattern">Use board pattern</button></div><div class="pg-hint">Write “Attempt any N” and only N questions count towards the marks. To split a question into (A) and (B), pick the part for each question in “Selected”.</div>${secNotes}` : ''}
           ${field('General Instructions', `<textarea rows="5" oninput="PaperGen.set('instructions',this.value)">${esc(p.instructions)}</textarea><div class="pg-hint">One instruction per line. Leave empty to hide.</div>`)}
           ${field('Remark', `<textarea rows="2" placeholder="Optional note printed below the instructions" oninput="PaperGen.set('remark',this.value)">${esc(p.remark)}</textarea>`)}
           ${field('Wishing Text', `<input type="text" placeholder="Wish you all the best" value="${esc(profile.wishText)}" oninput="PaperGen.set('wishText',this.value)">`)}
@@ -1056,7 +1707,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   async function updatePreview() {
     const frame = document.getElementById('pgPreviewFrame');
     if (!frame || !S) return;
-    await withTextbook(S.items);
+    await withTextbook(S.items, S.paper);
     const ctx = makeCtx(S.items, S.paper);
     frame.srcdoc = buildDoc('qp', ctx, { preview: true });
     fitPreview();
@@ -1065,7 +1716,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const wrap = document.getElementById('pgPreview');
     const frame = document.getElementById('pgPreviewFrame');
     if (!wrap || !frame) return;
-    const W = 800;
+    const W = 830; // one A4 page (210mm ≈ 794px) plus a little room
     const scale = Math.min(1, wrap.clientWidth / W);
     frame.style.width = W + 'px';
     frame.style.height = Math.ceil(wrap.clientHeight / scale) + 'px';
@@ -1075,7 +1726,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
 
   /* Step 3 — download */
   function renderDownload() {
-    const t = totals(S.items);
+    const t = paperTotals(S.items, S.paper);
     const p = S.paper;
     const card = (kind, title, sub, icon) => `<div class="pg-dl">
       <div class="pg-dl-ic">${icon}</div>
@@ -1126,7 +1777,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
 
   /* ───────────── actions ───────────── */
   function updateCounters() {
-    const t = totals(S.items);
+    const t = paperTotals(S.items, S.paper);
     const c = document.getElementById('pgCount'), m = document.getElementById('pgMarks');
     if (c) c.textContent = t.count;
     if (m) m.textContent = fmtM(t.marks);
@@ -1206,7 +1857,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     setMarks(i, v) {
       const it = S.items[i]; if (!it) return;
       it.marks = Number(v) || 1;
-      if (it.src === 'tb') { const h = lookup(it.uid); if (h) it.sec = secFor(h.q, 'tb', it.marks); }
+      if (it.src === 'tb' && !homeOf(it.sec)) { const h = lookup(it.uid); if (h) it.sec = secFor(h.q, 'tb', it.marks); }
       persistDraft(); rerender();
     },
     move(i, d) {
@@ -1254,10 +1905,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
       }
       if (!items.length) { toast('No questions found for that selection.', 'err'); return; }
       S.items = items;
-      if (c.preset === 'board') {
-        S.paper.secNotes = {};
-        for (const s of sections()) { const h = attemptHint(s[0]); if (h) S.paper.secNotes[s[0]] = h; }
-      }
+      if (c.preset === 'board') { S.paper.secNotes = {}; applyBoardPattern(); }
       S.ui.randomOpen = false;
       S.ui.openCh = '__sel';
       persistDraft(); rerender();
@@ -1270,14 +1918,50 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         profile[key] = val;
         writeJSON(PROFILE_KEY, profile);
       } else {
+        if (key === 'lang') swapLangDefaults(S.paper, val === 'hi' ? 'hi' : 'en');
         S.paper[key] = val;
         persistDraft();
       }
-      const structural = ['watermark', 'paperSet', 'groupSections', 'shuffleOpts', 'saveOnDownload'];
+      const structural = ['watermark', 'paperSet', 'groupSections', 'shuffleOpts', 'saveOnDownload', 'lang'];
       if (structural.includes(key) && S.ui.step === 'settings') { rerender(); return; }
       if (S.ui.step === 'settings') schedulePreview();
     },
-    setSecNote(k, v) { S.paper.secNotes = Object.assign({}, S.paper.secNotes, { [k]: v }); persistDraft(); schedulePreview(); },
+    fillBoardNotes() {
+      applyBoardPattern();
+      persistDraft();
+      rerender();
+    },
+    setPart(i, v) {
+      const it = S.items[i];
+      if (!it) return;
+      const home = homeOf(it.sec);
+      if (v === 'X') {
+        const x = extraOf(it.sec);
+        if (x) { it.sec = x; delete it.part; }
+      } else {
+        if (home) it.sec = home;
+        if (v === 'A' || v === 'B') it.part = v; else delete it.part;
+      }
+      persistDraft();
+      rerender();
+    },
+    setSecTitle(key, v) {
+      S.paper.secTitles = Object.assign({}, S.paper.secTitles, { [key]: v });
+      persistDraft();
+      schedulePreview();
+    },
+    setSecNote(k, v) {
+      S.paper.secNotes = Object.assign({}, S.paper.secNotes, { [k]: v });
+      persistDraft();
+      // Update the marks shown in the form without re-rendering it (keeps focus in the input).
+      const h = document.getElementById('pgSecM-' + k);
+      if (h) h.innerHTML = secMarksHint(k);
+      const tm = document.getElementById('pgTotalM');
+      if (tm) tm.textContent = fmtM(paperTotals(S.items, S.paper).marks);
+      const pm = document.getElementById('pgMarks');
+      if (pm) pm.textContent = fmtM(paperTotals(S.items, S.paper).marks);
+      schedulePreview();
+    },
     async upload(key, input) {
       const file = input.files && input.files[0];
       if (!file) return;
@@ -1297,7 +1981,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
       if (mode === 'preview') {
         const w = window.open('', '_blank');
         if (!w) { toast('Allow pop-ups to open the full preview.', 'err'); return; }
-        withTextbook(S.items).then(() => { w.document.open(); w.document.write(buildDoc(kind, makeCtx(S.items, S.paper), { autoprint: false })); w.document.close(); });
+        withTextbook(S.items, S.paper).then(() => { w.document.open(); w.document.write(buildDoc(kind, makeCtx(S.items, S.paper), { autoprint: false })); w.document.close(); });
         return;
       }
       exportDoc(kind, mode).then(() => { if (S.ui.step === 'download' && S.paper.saveOnDownload) rerender(); });
