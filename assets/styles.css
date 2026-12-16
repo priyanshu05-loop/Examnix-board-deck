@@ -1906,8 +1906,10 @@ body.light .skel-block {
   .app-bottom-nav {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
     position: fixed;
     bottom: max(10px, env(safe-area-inset-bottom));
     left: 12px;
@@ -1921,8 +1923,10 @@ body.light .skel-block {
     -webkit-backdrop-filter: blur(22px) saturate(180%);
     box-shadow: var(--glass-specular), 0 16px 36px -14px rgba(0, 0, 0, 0.55);
   }
+  .app-bottom-nav::-webkit-scrollbar { display: none; }
   .app-nav-item {
-    flex: 1;
+    flex: 1 0 auto;
+    min-width: 58px;
     height: 34px;
     border: none;
     border-radius: 9999px;

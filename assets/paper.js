@@ -10,6 +10,7 @@
   const PAPERS_KEY = 'boarddeck_papers_v1';
   const PROFILE_KEY = 'boarddeck_paper_profile_v1';
   const DRAFT_KEY = 'boarddeck_paper_draft_v1';
+  const DPP_DRAFT_KEY = 'boarddeck_dpp_draft_v1';
   const MAX_QS = 150;
   const PAGE_SIZE = 25;
   const MARK_CHOICES = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 10, 12];
@@ -116,34 +117,44 @@
 
   // One in-memory draft per stream, mirrored to localStorage so a reload keeps the selection.
   const DRAFTS = readJSON(DRAFT_KEY, {});
+  const DPP_DRAFTS = readJSON(DPP_DRAFT_KEY, {});
   let S = null; // active draft
+  let activeMode = 'paper';
   let draftTimer = null;
+  function writeDraftStore(store, key) {
+    const out = {};
+    for (const k of Object.keys(store)) {
+      const d = store[k];
+      out[k] = { subj: d.subj, source: d.source, items: d.items, paper: d.paper, editingId: d.editingId };
+    }
+    writeJSON(key, out);
+  }
   function persistDraft() {
     clearTimeout(draftTimer);
     draftTimer = setTimeout(() => {
-      const out = {};
-      for (const k of Object.keys(DRAFTS)) {
-        const d = DRAFTS[k];
-        out[k] = { subj: d.subj, source: d.source, items: d.items, paper: d.paper, editingId: d.editingId };
-      }
-      writeJSON(DRAFT_KEY, out);
+      writeDraftStore(DRAFTS, DRAFT_KEY);
+      writeDraftStore(DPP_DRAFTS, DPP_DRAFT_KEY);
     }, 250);
   }
 
-  function ensureDraft(sid) {
+  function ensureDraft(sid, mode) {
     const st = app().stream;
-    let d = DRAFTS[sid];
+    const store = mode === 'dpp' ? DPP_DRAFTS : DRAFTS;
+    let d = store[sid];
     if (!d || !d.ui) {
       const saved = d || {};
       const subj = saved.subj && st.subjects[saved.subj] ? saved.subj : app().subj in st.subjects ? app().subj : st.defaultSubj;
-      d = DRAFTS[sid] = {
+      const source = mode === 'dpp'
+        ? (app().streamHasTextbook(sid) ? 'both' : 'pyq')
+        : st.group === 'ssc' ? (st.papersCount ? 'both' : 'tb') : 'pyq';
+      d = store[sid] = {
         sid,
         subj,
-        source: saved.source || (st.group === 'ssc' ? (st.papersCount ? 'both' : 'tb') : 'pyq'),
+        source: saved.source || source,
         items: Array.isArray(saved.items) ? saved.items : [],
         paper: Object.assign(newPaperSettings(subjectTitle(st, subj)), saved.paper || {}),
         editingId: saved.editingId || null,
-        ui: { step: 'select', openCh: null, shown: PAGE_SIZE, randomOpen: false, filters: { section: 'all', year: 'all', mcqOnly: false, search: '', showSol: false } }
+        ui: { step: 'select', openCh: null, shown: PAGE_SIZE, randomOpen: mode === 'dpp', filters: { section: 'all', year: 'all', mcqOnly: false, search: '', showSol: false } }
       };
     }
     syncPyqSecs(d.items);
@@ -250,6 +261,15 @@
   let LANG = 'en';
   function hindiAllowed() { return HINDI_STREAMS.includes(app().streamId); }
   function paperLang(paper) { return paper && paper.lang === 'hi' && hindiAllowed() ? 'hi' : 'en'; }
+  function hindiHint() {
+    const streamId = app().streamId;
+    const hasHindi = app().streamHasHindi && app().streamHasHindi(streamId);
+    const status = hasHindi
+      ? 'Translations are used where available; untranslated questions print in English. The paper generator warns you before export.'
+      : 'No Hindi translations are registered yet. Missing translations print in English.';
+    return status + ' To add translations without API credentials, run <code>python scripts/translate-hindi.py --stream '
+      + streamId + ' --export 20</code>, translate the exported questions, then import the UID map with <code>--import FILE</code>.';
+  }
   const HI_NUM = ['शून्य', 'एक', 'दो', 'तीन', 'चार', 'पाँच', 'छह', 'सात', 'आठ', 'नौ', 'दस', 'ग्यारह', 'बारह'];
   const HI_LETTER = { A: 'अ', B: 'ब', C: 'क', D: 'ड', E: 'इ' };
   const HI = {
@@ -627,6 +647,16 @@
       (kindLabel ? '<div class="kind">' + esc(kindLabel) + '</div>' : '') + setTag + '</div><div class="r">' + right + '</div></div><hr class="rule">';
   }
 
+  function dppHeaderHtml(ctx, kindLabel) {
+    const p = ctx.paper, pr = ctx.profile;
+    const subject = [p.subjectLabel || ctx.subject, !isCet() && p.std ? 'Class ' + p.std : ''].filter(Boolean).join(' · ');
+    return (pr.headerImg ? '<div class="hdr-img"><img src="' + pr.headerImg + '" alt=""></div>' : '') +
+      '<div class="dpp-heading"><div class="dpp-title">' + esc(p.testName || tr('Daily Practice Paper')) + '</div>' +
+      '<div class="dpp-subject">' + esc(subject) + '</div>' +
+      (pr.instituteName ? '<div class="dpp-byline">' + esc(pr.instituteName) + '</div>' : '') +
+      (kindLabel ? '<div class="dpp-kind">' + esc(kindLabel) + '</div>' : '') + '</div><hr class="rule">';
+  }
+
   /* Each body returns { head, flow }. head goes under the paper header on page 1; flow is a flat
      list of blocks that paginate() places on A4 pages. data-span = full width in 2-column mode,
      data-keep = keep with the next block. */
@@ -658,6 +688,17 @@
     }
     if (ctx.profile.wishText && ctx.profile.wishText.trim()) html += '<div class="wish" data-span="1">*** ' + esc(tr(ctx.profile.wishText.trim())) + ' ***</div>';
     return { head, flow: html };
+  }
+
+  function dppBody(ctx) {
+    const style = ctx.profile.optStyle;
+    let html = '';
+    let qno = Math.max(1, parseInt(ctx.paper.numStart, 10) || 1);
+    for (const b of ctx.resolved.blocks) for (const e of b.entries) {
+      html += '<div class="q dpp-q"><div class="qn">Q' + qno++ + '</div><div class="qb">' +
+        promptHtml(e.q) + optionsHtml(e, style, false, true) + '</div></div>';
+    }
+    return { head: '', flow: html };
   }
 
   function keyBody(ctx) {
@@ -745,6 +786,14 @@ body.nopag #src { position: static; visibility: visible; width: auto; max-width:
 .kind { font-size: 1.05em; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; margin-top: 1mm; }
 .set { font-size: .95em; margin-top: .5mm; }
 hr.rule { border: 0; border-top: 1.4px solid #000; margin: 2mm 0 2.5mm; }
+.dpp-heading { text-align: center; }
+.dpp-title { background: #e3e8ec; border-top: 1px solid #8798a4; border-bottom: 1px solid #8798a4; padding: 1.3mm 2mm; font-size: 1.55em; font-weight: 700; line-height: 1.2; }
+.dpp-subject, .dpp-byline { margin-top: 1mm; font-size: .96em; font-weight: 700; line-height: 1.2; }
+.dpp-kind { margin-top: 1mm; font-size: .86em; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; }
+.doc-dpp hr.rule { border-top-color: #8798a4; margin: 2mm 0 3mm; }
+.doc-dpp .col.r { border-left-color: #8e969b; }
+.doc-dpp .q.dpp-q { grid-template-columns: 2.7em minmax(0, 1fr); gap: 1.2mm; padding-bottom: 3mm; }
+.doc-dpp .q.dpp-q .qn { white-space: nowrap; }
 .instr { font-size: .92em; margin-bottom: 2mm; }
 .instr ol { margin: .5mm 0 0; padding-left: 7mm; }
 .remark { border: 1px dashed #555; padding: 1.5mm 3mm; font-size: .92em; margin-bottom: 2mm; }
@@ -1119,15 +1168,15 @@ body.preview .page { margin: 0 auto 12px; }
     LANG = ctx.lang || 'en';
     const hi = LANG === 'hi';
     const label = kind === 'key' ? tr('Answer Key') : kind === 'sol' ? tr('Solutions') : '';
-    const part = kind === 'key' ? keyBody(ctx) : kind === 'sol' ? solBody(ctx) : qpBody(ctx);
+    const part = kind === 'key' ? keyBody(ctx) : kind === 'sol' ? solBody(ctx) : ctx.isDpp ? dppBody(ctx) : qpBody(ctx);
     const title = fileTitle(ctx, kind);
     let wm = '';
     if (pr.watermark === 'logo' && pr.logoImg) wm = '<div class="wm"><img src="' + pr.logoImg + '" alt=""></div>';
     else if (pr.watermark === 'text' && (pr.watermarkText || pr.instituteName)) wm = '<div class="wm"><span>' + esc(pr.watermarkText || pr.instituteName) + '</span></div>';
     const math = !!ctx.math;
     const dens = DENSITY[ctx.paper.density] ? ctx.paper.density : 'normal';
-    const cols = kind === 'qp' && ctx.paper.twoCol ? 2 : 1;
-    const cfg = { cols, fs: DENSITY[dens], pages: kind === 'qp' ? (Number(ctx.paper.pages) || 0) : 0, border: !!pr.border, wm, hi };
+    const cols = kind === 'qp' && (ctx.isDpp || ctx.paper.twoCol) ? 2 : 1;
+    const cfg = { cols, fs: DENSITY[dens], pages: kind === 'qp' ? (Number(ctx.paper.pages) || 0) : 0, border: !ctx.isDpp && !!pr.border, wm, hi };
     // Devanagari font for Hindi papers; Latin text (formulas, units) stays in Times.
     const fontLink = hi ? '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+Devanagari:wght@400;700&display=swap">' : '';
     const mjConfig = math ? `<script>window.MathJax={loader:{load:['input/tex','input/asciimath','[tex]/mhchem','output/svg']},tex:{packages:{'[+]':['mhchem']},inlineMath:[['$','$'],['\\\\(','\\\\)']],displayMath:[['$$','$$'],['\\\\[','\\\\]']]},asciimath:{delimiters:[['\`','\`']]},svg:{fontCache:'global'},options:{ignoreHtmlClass:'tex2jax_ignore',processHtmlClass:'tex2jax_process',skipHtmlTags:['script','noscript','style','textarea','pre','code']}};<\/script><script src="${MATHJAX_SRC}" async><\/script>` : '';
@@ -1142,9 +1191,11 @@ function layout(){var m='';try{m=PAGINATE(CFG);}catch(e){console.error(e);docume
 function done(m){var s=document.getElementById('st');if(s)s.textContent='Ready'+(m?' — '+m:'')+' · tap Print / Save PDF';document.body.classList.add('ready');if(AUTO)setTimeout(function(){window.print();},350);}
 var fired=false;function go(){if(fired)return;fired=true;Promise.race([Promise.all([imgs(),mj()]),new Promise(function(r){setTimeout(r,15000);})]).then(fonts).then(function(){done(layout());});}
 if(document.readyState==='complete')go();else window.addEventListener('load',go);})();<\/script>`;
+    const docClass = ctx.isDpp ? ' doc-dpp' : '';
+    const docHeader = ctx.isDpp ? dppHeaderHtml(Object.assign({}, ctx, { kind }), label) : headerHtml(Object.assign({}, ctx, { kind }), label);
     return `<!DOCTYPE html><html lang="${hi ? 'hi' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>${fontLink}<style>${DOC_CSS}</style>${mjConfig}</head>` +
-      `<body class="dens-${dens} cols${cols}${hi ? ' lang-hi' : ''}${o.preview ? ' preview' : ''}">${glyphDefs(part.head + part.flow)}${bar}<div id="pages"></div>` +
-      `<div id="src" class="${math ? 'tex2jax_process' : 'tex2jax_ignore'}"><div class="hdrblk">${headerHtml(Object.assign({}, ctx, { kind }), label)}${part.head}</div><div class="flow">${part.flow}</div></div>${ready}</body></html>`;
+      `<body class="dens-${dens} cols${cols}${hi ? ' lang-hi' : ''}${o.preview ? ' preview' : ''}${docClass}">${glyphDefs(part.head + part.flow)}${bar}<div id="pages"></div>` +
+      `<div id="src" class="${math ? 'tex2jax_process' : 'tex2jax_ignore'}"><div class="hdrblk">${docHeader}${part.head}</div><div class="flow">${part.flow}</div></div>${ready}</body></html>`;
   }
 
   function fileTitle(ctx, kind) {
@@ -1157,15 +1208,20 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   function makeCtx(items, paper) {
     const st = app().stream;
     LANG = paperLang(paper);
-    const resolved = resolvePaper(items, paper);
+    const isDpp = activeMode === 'dpp';
+    const docPaper = isDpp
+      ? Object.assign({}, paper, { groupSections: false, twoCol: true, hideMarks: true, hideDateTime: true, instructions: '', remark: '' })
+      : paper;
+    const resolved = resolvePaper(items, docPaper);
     let hiMissing = 0;
     if (LANG === 'hi') for (const b of resolved.blocks) for (const e of b.entries) if (!hiOf(e.q)) hiMissing++;
     return {
-      paper,
+      paper: docPaper,
       profile,
       resolved,
       lang: LANG,
       hiMissing,
+      isDpp,
       subject: subjectTitle(st, S ? S.subj : st.defaultSubj),
       math: app().streamAllowsMathJax(app().streamId)
     };
@@ -1310,10 +1366,15 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
 
   /* ───────────── UI rendering ───────────── */
   let mainEl = null;
-  function rerender() { if (mainEl && app().view === 'paper') render(mainEl); }
+  function rerender() {
+    const view = activeMode === 'dpp' ? 'dpp' : 'paper';
+    if (mainEl && app().view === view) render(mainEl, activeMode);
+  }
 
   function stepBar() {
-    const steps = [['select', '1', 'Select Questions', 'Select'], ['settings', '2', 'Paper Settings', 'Settings'], ['download', '3', 'Download', 'Download']];
+    const steps = activeMode === 'dpp'
+      ? [['select', '1', 'Generate DPP', 'Generate'], ['settings', '2', 'DPP Settings', 'Settings'], ['download', '3', 'Download DPP', 'Download']]
+      : [['select', '1', 'Select Questions', 'Select'], ['settings', '2', 'Paper Settings', 'Settings'], ['download', '3', 'Download', 'Download']];
     return '<div class="pg-steps" role="tablist">' + steps.map(([k, n, l, sl]) =>
       `<button class="pg-step ${S.ui.step === k ? 'active' : ''}" role="tab" aria-selected="${S.ui.step === k}" onclick="PaperGen.go('${k}')"><span class="pg-step-n">${n}</span><span class="pg-step-l">${l}</span><span class="pg-step-s">${sl}</span></button>`
     ).join('') + '</div>';
@@ -1336,11 +1397,13 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     </div>`;
   }
 
-  function render(main) {
+  function render(main, mode) {
     mainEl = main;
+    activeMode = mode === 'dpp' ? 'dpp' : 'paper';
     const A = app();
     if (!A || !A.stream) return;
-    S = ensureDraft(A.streamId);
+    S = ensureDraft(A.streamId, activeMode);
+    if (activeMode === 'dpp' && !S.paper.testName) S.paper.testName = subjectTitle(A.stream, S.subj) + ' : Daily Practice Paper';
 
     if (pendingOpen) {
       const rec = loadPapers().find(p => p.id === pendingOpen.id && p.stream === A.streamId);
@@ -1368,8 +1431,8 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
           <div style="display:flex;align-items:center;gap:10px;">
             <button class="btn sm sidebar-expand-btn" onclick="toggleSidebarCollapse()" title="Expand sidebar">${A.ICONS.sidebar}</button>
             <div>
-              <h1 class="page-title">Paper Generator</h1>
-              <div class="page-meta">Create a board-pattern question paper for your institute · ${esc(A.stream.name)}${S.editingId ? ' · <span style="color:var(--accent)">editing saved paper</span>' : ''}</div>
+              <h1 class="page-title">${activeMode === 'dpp' ? 'DPP Generator' : 'Paper Generator'}</h1>
+              <div class="page-meta">${activeMode === 'dpp' ? 'Generate a daily random practice set, then review, customize, save, and download it' : 'Create a board-pattern question paper for your institute'} · ${esc(A.stream.name)}${S.editingId ? ' · <span style="color:var(--accent)">editing saved paper</span>' : ''}</div>
             </div>
           </div>
         </div>
@@ -1393,7 +1456,10 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const srcSeg = hasTb && !tbOnly() ? `<div class="pg-seg">${[['pyq', 'Board PYQs'], ['tb', 'Textbook'], ['both', 'Both']].map(([k, l]) =>
       `<button class="${S.source === k ? 'active' : ''}" onclick="PaperGen.setSource('${k}')">${l}</button>`).join('')}</div>` : '';
 
-    const banner = `<div class="pg-banner">
+    const banner = activeMode === 'dpp' ? `<div class="pg-banner">
+      <div class="pg-banner-ic">${A.ICONS.mock}</div>
+      <div class="pg-banner-txt">Build a fresh random practice set from ${hasTb ? '<b>PYQs and textbook questions</b>' : '<b>available subject questions</b>'}. Choose chapters and question counts, then review and configure the printable DPP.</div>
+    </div>` : `<div class="pg-banner">
       <div class="pg-banner-ic">${A.ICONS.mock}</div>
       <div class="pg-banner-txt">Pick questions chapter-wise from ${tbOnly() ? 'the <b>Balbharati textbook exercises</b>' : `<b>${st.papersCount || ''} board papers</b>${hasTb ? ' and the <b>textbook exercises</b>' : ''}`}, or let us build a <b>random board-pattern paper</b> in one tap.</div>
       <button class="btn sm primary" onclick="PaperGen.toggleRandom()">${S.ui.randomOpen ? 'Close Random' : 'Random Paper'}</button>
@@ -1403,10 +1469,13 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const loadingTb = S.source !== 'pyq' && !tbLoaded() ? `<div class="panel pg-note">Loading textbook questions…</div>` : '';
 
     let content;
-    if (S.ui.openCh === '__sel') content = renderSelectedList();
+    if (activeMode === 'dpp') content = renderRandomPanel() + (S.items.length ? renderSelectedList() : '');
+    else if (S.ui.openCh === '__sel') content = renderSelectedList();
     else if (S.ui.openCh) content = renderChapterQs(S.ui.openCh);
     else content = renderChapterList();
-    return banner + (S.ui.randomOpen ? renderRandomPanel() : '') + top + loadingTb + content;
+    return activeMode === 'dpp'
+      ? banner + top + loadingTb + content
+      : banner + (S.ui.randomOpen ? renderRandomPanel() : '') + top + loadingTb + content;
   }
 
   function renderChapterList() {
@@ -1498,7 +1567,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     S.items.forEach((it, i) => { const k = it.sec; if (!groups.has(k)) groups.set(k, []); groups.get(k).push({ it, i }); });
     const order = sections().map(s => s[0]).filter(k => groups.has(k)).concat(Array.from(groups.keys()).filter(k => !hasSec(k)));
     const mathCls = app().streamAllowsMathJax(app().streamId) ? 'tex2jax_process' : 'tex2jax_ignore';
-    let html = `<div class="pg-chhead"><button class="btn sm" onclick="PaperGen.openCh(null)">‹ Chapters</button><div class="pg-chhead-t">Selected questions<span>Set marks, reorder or remove · grouped by paper section</span></div></div>`;
+    let html = `<div class="pg-chhead"><button class="btn sm" onclick="PaperGen.openCh(null)">‹ Chapters</button><div class="pg-chhead-t">Selected questions<span>${activeMode === 'dpp' ? 'Set marks, reorder or remove · printed with continuous DPP numbering' : 'Set marks, reorder or remove · grouped by paper section'}</span></div></div>`;
     if (!S.items.length) return html + '<div class="panel pg-note">No questions selected yet. Open a chapter and tap questions to add them.</div>';
     for (const k of order) {
       const list = groups.get(k);
@@ -1546,10 +1615,22 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     for (const s of sections()) out[s[0]] = def[s[0]] != null ? def[s[0]] : 3;
     return out;
   }
+  function dppBlueprint() {
+    const list = sections();
+    const out = {};
+    for (const s of list) out[s[0]] = 0;
+    for (let i = 0; i < Math.min(10, list.length * 10); i++) out[list[i % list.length][0]]++;
+    return out;
+  }
   function ensureRandomCfg() {
-    if (!randomCfg || randomCfg.sid !== S.sid || randomCfg.subj !== S.subj) {
+    if (!randomCfg || randomCfg.sid !== S.sid || randomCfg.subj !== S.subj || randomCfg.mode !== activeMode) {
       const cet = isCet();
-      randomCfg = { sid: S.sid, subj: S.subj, chapters: new Set(app().stream.subjects[S.subj].meta.map(m => m.id)), counts: cet ? boardBlueprint() : chapterTestBlueprint(), preset: cet ? 'board' : 'chapter' };
+      randomCfg = {
+        sid: S.sid, subj: S.subj, mode: activeMode,
+        chapters: new Set(app().stream.subjects[S.subj].meta.map(m => m.id)),
+        counts: activeMode === 'dpp' ? dppBlueprint() : cet ? boardBlueprint() : chapterTestBlueprint(),
+        preset: activeMode === 'dpp' ? 'dpp' : cet ? 'board' : 'chapter'
+      };
     }
     return randomCfg;
   }
@@ -1566,15 +1647,15 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const chRows = sub.meta.map(ch => `<label class="pg-rnd-ch"><input type="checkbox" ${cfg.chapters.has(ch.id) ? 'checked' : ''} onchange="PaperGen.rndCh('${esc(ch.id)}',this.checked)"> <span>${esc(ch.title)}</span></label>`).join('');
     const est = sections().reduce((a, s) => a + (cfg.counts[s[0]] || 0), 0);
     return `<div class="panel pg-random">
-      <div class="pg-random-head"><h3>Random board-pattern paper</h3>
-        <div class="pg-seg"><button class="${cfg.preset === 'chapter' ? 'active' : ''}" onclick="PaperGen.rndPreset('chapter')">Unit test</button><button class="${cfg.preset === 'board' ? 'active' : ''}" onclick="PaperGen.rndPreset('board')">Full board pattern</button></div>
+      <div class="pg-random-head"><h3>${activeMode === 'dpp' ? 'Daily Practice Paper' : 'Random board-pattern paper'}</h3>
+        ${activeMode === 'dpp' ? `<span class="pg-hint">${est} questions configured · change counts or chapters below</span>` : `<div class="pg-seg"><button class="${cfg.preset === 'chapter' ? 'active' : ''}" onclick="PaperGen.rndPreset('chapter')">Unit test</button><button class="${cfg.preset === 'board' ? 'active' : ''}" onclick="PaperGen.rndPreset('board')">Full board pattern</button></div>`}
       </div>
       <div class="pg-random-grid">
         <div><div class="pg-lbl">Questions per section</div>${secRows}</div>
         <div><div class="pg-lbl">Chapters <button class="pg-link" onclick="PaperGen.rndAll(true)">All</button> · <button class="pg-link" onclick="PaperGen.rndAll(false)">None</button></div><div class="pg-rnd-chs">${chRows}</div></div>
       </div>
-      <div class="pg-random-foot"><span class="pg-hint">Source: ${S.source === 'pyq' ? 'Board PYQs' : S.source === 'tb' ? 'Textbook' : 'PYQs + Textbook'} · ${est} questions requested · replaces current selection</span>
-        <button class="btn primary" onclick="PaperGen.generateRandom()">Generate Paper</button></div>
+      <div class="pg-random-foot"><span class="pg-hint">Source: ${S.source === 'pyq' ? 'Board PYQs' : S.source === 'tb' ? 'Textbook' : 'PYQs + Textbook'} · ${est} questions requested · ${activeMode === 'dpp' ? 'replaces the current DPP set' : 'replaces current selection'}</span>
+        <button class="btn primary" onclick="PaperGen.generateRandom()">Generate ${activeMode === 'dpp' ? 'DPP' : 'Paper'}</button></div>
     </div>`;
   }
 
@@ -1640,8 +1721,9 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
 
   function renderSettings() {
     const p = S.paper;
+    const isDpp = activeMode === 'dpp';
     const usedSecs = sections().map(s => s[0]).filter(k => S.items.some(i => i.sec === k));
-    const secNotes = p.groupSections && usedSecs.length ? usedSecs.map(k =>
+    const secNotes = !isDpp && p.groupSections && usedSecs.length ? usedSecs.map(k =>
       hasParts(S.items, k) ? ['A', 'B'].filter(pp => S.items.some(it => it.sec === k && itemPart(it) === pp)).map(pp => {
         const key = k + ':' + pp, c = partsCfg(k);
         return field(esc(secInfo(k).name) + ' (' + pp + ')', `<input type="text" placeholder="Title, e.g. ${esc(partTitle({}, k, pp))}" value="${esc((p.secTitles || {})[key] || '')}" oninput="PaperGen.setSecTitle('${esc(key)}',this.value)">` +
@@ -1656,44 +1738,44 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const t = paperTotals(S.items, S.paper);
     return `<div class="pg-settings">
       <div class="pg-form">
-        <div class="pg-group"><div class="pg-group-t">Institute <small>saved on this device for every paper</small></div>
+        <div class="pg-group"><div class="pg-group-t">${isDpp ? 'DPP header' : 'Institute'} <small>${isDpp ? 'printed on the DPP' : 'saved on this device for every paper'}</small></div>
           ${field('Institute Header', imgBox('headerImg', 'Upload header / letterhead', 'Wide banner, approx. 190 × 30 mm'))}
-          ${field('Institute Name', `<input type="text" placeholder="e.g. Gyandeep Classes" value="${esc(profile.instituteName)}" oninput="PaperGen.set('instituteName',this.value)">`)}
+          ${field(isDpp ? 'Instructor / institute' : 'Institute Name', `<input type="text" placeholder="e.g. Gyandeep Classes" value="${esc(profile.instituteName)}" oninput="PaperGen.set('instituteName',this.value)">`)}
           ${field('Water Mark', radio('watermark', 'none', profile.watermark, 'None') + radio('watermark', 'logo', profile.watermark, 'Logo') + radio('watermark', 'text', profile.watermark, 'Text'))}
           ${profile.watermark === 'logo' ? field('Logo', imgBox('logoImg', 'Upload logo', 'PNG with transparent background works best')) : ''}
           ${profile.watermark === 'text' ? field('Watermark Text', `<input type="text" placeholder="${esc(profile.instituteName || 'Institute name')}" value="${esc(profile.watermarkText)}" oninput="PaperGen.set('watermarkText',this.value)">`) : ''}
-          ${field('Border', radio('border', 'yes', profile.border ? 'yes' : 'no', 'With Border') + radio('border', 'no', profile.border ? 'yes' : 'no', 'Without Border'))}
+          ${isDpp ? '' : field('Border', radio('border', 'yes', profile.border ? 'yes' : 'no', 'With Border') + radio('border', 'no', profile.border ? 'yes' : 'no', 'Without Border'))}
           ${field('Option display', radio('optStyle', 'alpha', profile.optStyle, '(A) (B) (C) (D)') + radio('optStyle', 'num', profile.optStyle, '(1) (2) (3) (4)'))}
         </div>
-        <div class="pg-group"><div class="pg-group-t">Test details</div>
+        <div class="pg-group"><div class="pg-group-t">${isDpp ? 'DPP details' : 'Test details'}</div>
           ${field('Test Name', `<input type="text" placeholder="e.g. Unit Test 1 — Rotational Dynamics" value="${esc(p.testName)}" oninput="PaperGen.set('testName',this.value)">`)}
-          ${isCet() ? '' : field('Standard', `<select onchange="PaperGen.set('std',this.value)">${['XII', 'XI', 'X', 'IX', ''].map(s => `<option value="${s}" ${p.std === s ? 'selected' : ''}>${s || '— hide —'}</option>`).join('')}</select>`)}
+          ${!isDpp && !isCet() ? field('Standard', `<select onchange="PaperGen.set('std',this.value)">${['XII', 'XI', 'X', 'IX', ''].map(s => `<option value="${s}" ${p.std === s ? 'selected' : ''}>${s || '— hide —'}</option>`).join('')}</select>`) : ''}
           ${field('Subject', `<input type="text" value="${esc(p.subjectLabel)}" oninput="PaperGen.set('subjectLabel',this.value)">`)}
-          ${field('Date', `<input type="date" value="${esc(p.date)}" onchange="PaperGen.set('date',this.value)">`)}
-          ${field('Time', `<input type="text" placeholder="3 Hours" value="${esc(p.duration)}" oninput="PaperGen.set('duration',this.value)">`)}
-          ${field('', check('hideDateTime', p.hideDateTime, 'Hide Date &amp; Time'))}
-          ${field('Total Marks', `<div class="pg-static"><span id="pgTotalM">${fmtM(t.marks)}</span> <small>(${t.count} questions — change marks in “Selected”)</small></div>`)}
+          ${isDpp ? '' : field('Date', `<input type="date" value="${esc(p.date)}" onchange="PaperGen.set('date',this.value)">`)}
+          ${isDpp ? '' : field('Time', `<input type="text" placeholder="3 Hours" value="${esc(p.duration)}" oninput="PaperGen.set('duration',this.value)">`)}
+          ${isDpp ? '' : field('', check('hideDateTime', p.hideDateTime, 'Hide Date &amp; Time'))}
+          ${isDpp ? '' : field('Total Marks', `<div class="pg-static"><span id="pgTotalM">${fmtM(t.marks)}</span> <small>(${t.count} questions — change marks in “Selected”)</small></div>`)}
         </div>
         <div class="pg-group"><div class="pg-group-t">Layout</div>
           ${field('Number Start', `<select onchange="PaperGen.set('numStart',this.value)">${Array.from({ length: 30 }, (_, i) => i + 1).map(n => `<option ${Number(p.numStart) === n ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}
-          ${field('Paper Set', `<div class="pg-sets">${[1, 2, 3, 4].map(n => `<button class="pg-set ${Number(p.paperSet) === n ? 'active' : ''}" onclick="PaperGen.set('paperSet',${n})">${String.fromCharCode(64 + n)}</button>`).join('')}</div><div class="pg-hint">Set A keeps your order. Sets B–D shuffle questions inside each section${p.shuffleOpts ? ' and MCQ options' : ''}.</div>`)}
-          <div class="pg-checks">
+          ${isDpp ? '' : field('Paper Set', `<div class="pg-sets">${[1, 2, 3, 4].map(n => `<button class="pg-set ${Number(p.paperSet) === n ? 'active' : ''}" onclick="PaperGen.set('paperSet',${n})">${String.fromCharCode(64 + n)}</button>`).join('')}</div><div class="pg-hint">Set A keeps your order. Sets B–D shuffle questions inside each section${p.shuffleOpts ? ' and MCQ options' : ''}.</div>`)}
+          ${isDpp ? '<div class="pg-hint">DPP exports use the clean, two-column template with continuous question numbering.</div>' : `<div class="pg-checks">
             ${isCet() ? '' : check('groupSections', p.groupSections, 'Board sections (A/B/C/D)')}
             ${check('twoCol', p.twoCol, '2 Column')}
             ${check('hideMarks', p.hideMarks, 'Hide marks')}
             ${check('shuffleOpts', p.shuffleOpts, 'Shuffle MCQ options (Sets B–D)')}
-          </div>
-          ${hindiAllowed() ? field('Paper Language', `<select onchange="PaperGen.set('lang',this.value)"><option value="en" ${paperLang(p) === 'en' ? 'selected' : ''}>English</option><option value="hi" ${paperLang(p) === 'hi' ? 'selected' : ''}>हिंदी (Hindi medium)</option></select><div class="pg-hint">${app().streamHasHindi && app().streamHasHindi(app().streamId) ? 'Choose questions in English; the paper, answer key and solutions print in Hindi.' : 'Hindi translations are not added yet: run <code>python3 scripts/translate-hindi.py</code>. Until then questions print in English.'}</div>`) : ''}
+          </div>`}
+          ${hindiAllowed() ? field('Paper Language', `<select onchange="PaperGen.set('lang',this.value)"><option value="en" ${paperLang(p) === 'en' ? 'selected' : ''}>English</option><option value="hi" ${paperLang(p) === 'hi' ? 'selected' : ''}>हिंदी (Hindi medium)</option></select><div class="pg-hint">${hindiHint()}</div>`) : ''}
           ${field('Text Size', `<select onchange="PaperGen.set('density',this.value)">${[['normal', 'Normal'], ['compact', 'Compact'], ['tight', 'Extra compact']].map(([v, l]) => `<option value="${v}" ${(p.density || 'normal') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="pg-hint">Compact uses smaller text, tighter spacing and smaller diagrams.</div>`)}
           ${field('Fit to Pages', `<select onchange="PaperGen.set('pages',Number(this.value))">${[0, 1, 2, 3, 4, 5, 6, 8].map(n => `<option value="${n}" ${Number(p.pages || 0) === n ? 'selected' : ''}>${n ? n + (n > 1 ? ' pages' : ' page') : 'Auto'}</option>`).join('')}</select><div class="pg-hint">Shrinks text and diagrams step by step until the paper fits in this many pages.</div>`)}
           ${secNotes ? `<div class="pg-sub-t">Section instructions <button class="pg-link" onclick="PaperGen.fillBoardNotes()" title="Fill “Attempt any N” for every section from the board pattern">Use board pattern</button></div><div class="pg-hint">Write “Attempt any N” and only N questions count towards the marks. To split a question into (A) and (B), pick the part for each question in “Selected”.</div>${secNotes}` : ''}
-          ${field('General Instructions', `<textarea rows="5" oninput="PaperGen.set('instructions',this.value)">${esc(p.instructions)}</textarea><div class="pg-hint">One instruction per line. Leave empty to hide.</div>`)}
-          ${field('Remark', `<textarea rows="2" placeholder="Optional note printed below the instructions" oninput="PaperGen.set('remark',this.value)">${esc(p.remark)}</textarea>`)}
-          ${field('Wishing Text', `<input type="text" placeholder="Wish you all the best" value="${esc(profile.wishText)}" oninput="PaperGen.set('wishText',this.value)">`)}
+          ${isDpp ? '' : field('General Instructions', `<textarea rows="5" oninput="PaperGen.set('instructions',this.value)">${esc(p.instructions)}</textarea><div class="pg-hint">One instruction per line. Leave empty to hide.</div>`)}
+          ${isDpp ? '' : field('Remark', `<textarea rows="2" placeholder="Optional note printed below the instructions" oninput="PaperGen.set('remark',this.value)">${esc(p.remark)}</textarea>`)}
+          ${isDpp ? '' : field('Wishing Text', `<input type="text" placeholder="Wish you all the best" value="${esc(profile.wishText)}" oninput="PaperGen.set('wishText',this.value)">`)}
         </div>
       </div>
       <div class="pg-preview-col">
-        <div class="pg-preview-head"><span>Live preview · Question Paper</span><button class="btn sm" onclick="PaperGen.exportDoc('qp','preview')" title="Open full preview">⤢ Full preview</button></div>
+        <div class="pg-preview-head"><span>Live preview · ${isDpp ? 'Daily Practice Paper' : 'Question Paper'}</span><button class="btn sm" onclick="PaperGen.exportDoc('qp','preview')" title="Open full preview">⤢ Full preview</button></div>
         <div class="pg-preview" id="pgPreview"><iframe id="pgPreviewFrame" title="Paper preview" sandbox="allow-scripts allow-same-origin"></iframe></div>
       </div>
     </div>`;
@@ -1728,6 +1810,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   function renderDownload() {
     const t = paperTotals(S.items, S.paper);
     const p = S.paper;
+    const isDpp = activeMode === 'dpp';
     const card = (kind, title, sub, icon) => `<div class="pg-dl">
       <div class="pg-dl-ic">${icon}</div>
       <div class="pg-dl-txt"><b>${title}</b><span>${sub}</span></div>
@@ -1739,18 +1822,18 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     return `
       <div class="panel pg-summary">
         <div><div class="pg-sum-t">${esc(p.testName || 'Untitled test')}</div>
-        <div class="pg-sum-m">${esc(profile.instituteName || 'No institute name set')} · ${esc(p.subjectLabel)} · ${t.count} questions · ${fmtM(t.marks)} marks · Set ${String.fromCharCode(64 + (Number(p.paperSet) || 1))}${p.hideDateTime ? '' : ' · ' + esc(fmtDate(p.date))}</div></div>
+        <div class="pg-sum-m">${esc(profile.instituteName || 'No institute name set')} · ${esc(p.subjectLabel)} · ${t.count} questions${isDpp ? '' : ' · ' + fmtM(t.marks) + ' marks · Set ' + String.fromCharCode(64 + (Number(p.paperSet) || 1)) + (p.hideDateTime ? '' : ' · ' + esc(fmtDate(p.date)))}</div></div>
         <button class="btn sm" onclick="PaperGen.go('settings')">Edit details</button>
       </div>
       <div class="pg-dls">
-        ${card('qp', 'Question Paper', 'Board-style paper with your header, logo &amp; instructions', icQ)}
+        ${card('qp', 'Question Paper', isDpp ? 'Two-column DPP layout with continuous question numbering' : 'Board-style paper with your header, logo &amp; instructions', icQ)}
         ${card('key', 'Answer Key', 'MCQ answers table + question/marks list for checking', icK)}
         ${card('sol', 'Full Solutions', 'Every question with its worked solution, for teachers', icS)}
       </div>
       <div class="pg-dl-foot">
         ${check('saveOnDownload', p.saveOnDownload, 'Save to My Papers when downloading')}
         <button class="btn sm" onclick="PaperGen.save()">${S.editingId ? 'Update saved paper' : 'Save now'}</button>
-        <button class="btn sm" onclick="PaperGen.newPaper()">Start new paper</button>
+        <button class="btn sm" onclick="PaperGen.newPaper()">Start new ${activeMode === 'dpp' ? 'DPP' : 'paper'}</button>
       </div>
       <div class="pg-tip">PDF opens a print-ready page. Choose <b>Save as PDF</b> as the printer. On mobile use <b>Share → Print → Save as PDF</b> if the dialog doesn’t appear.</div>
       ${renderMyPapers()}`;
@@ -1792,7 +1875,8 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   }
 
   const PaperGen = {
-    render,
+    render(main) { render(main, 'paper'); },
+    renderDpp(main) { render(main, 'dpp'); },
     refresh() { rerender(); },
     go(step) {
       if (step !== 'select' && !S.items.length) { toast('Select at least one question first.', 'err'); return; }
@@ -1988,7 +2072,8 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     },
     save() { savePaper(false); },
     newPaper() {
-      if (S.items.length && !confirm('Start a new paper? Your current selection will be cleared (saved papers are kept).')) return;
+      const label = activeMode === 'dpp' ? 'DPP' : 'paper';
+      if (S.items.length && !confirm('Start a new ' + label + '? Your current selection will be cleared (saved papers are kept).')) return;
       S.items = []; S.editingId = null;
       S.paper = newPaperSettings(subjectTitle(app().stream, S.subj));
       S.ui.step = 'select'; S.ui.openCh = null;

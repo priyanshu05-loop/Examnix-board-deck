@@ -24,6 +24,7 @@ Without the API (no login): translate by hand or inside Claude Code, a chunk at 
 The run is resumable: submitted batch ids live in .cache/hindi/state.json. Re-running picks up
 batches still in progress, then translates only questions not yet in the output file. Results that
 lose an image, table or formula are not saved and are retried on the next run (max 3 tries).
+Exact duplicate questions reuse a valid existing translation in both API and export runs.
 """
 import argparse
 import json
@@ -154,13 +155,53 @@ def check(src, out, solutions):
     return ''
 
 
+def question_key(q, solutions):
+    return (q['prompt_html'], tuple(q['options']),
+            q['solution_html'] if solutions else '')
+
+
+def reuse_translations(qs, out, solutions):
+    """Copies valid Hindi for identical source questions and returns the number copied."""
+    translated = {}
+    for q in qs:
+        entry = out.get(q['uid'])
+        if entry is None:
+            continue
+        normalized = {
+            'p': entry.get('p', ''),
+            'o': entry.get('o') or [],
+            's': entry.get('s', ''),
+        }
+        if not check(q, normalized, solutions):
+            translated.setdefault(question_key(q, solutions), normalized)
+
+    reused = 0
+    for q in qs:
+        if q['uid'] in out:
+            continue
+        entry = translated.get(question_key(q, solutions))
+        if entry is None:
+            continue
+        if not solutions:
+            entry = {key: value for key, value in entry.items() if key != 's'}
+        if check(q, entry, solutions):
+            continue
+        out[q['uid']] = entry.copy()
+        reused += 1
+    return reused
+
+
 def register(stream, count):
     man_path = os.path.join(ROOT, 'data', 'manifest.json')
     man = load_json(man_path)
     for st in man['streams']:
         if st['id'] == stream:
-            st['hindiUrl'] = f'data/{stream}-hi.json'
-            st['hindiCount'] = count
+            if count:
+                st['hindiUrl'] = f'data/{stream}-hi.json'
+                st['hindiCount'] = count
+            else:
+                st.pop('hindiUrl', None)
+                st.pop('hindiCount', None)
     with open(man_path, 'w', encoding='utf8') as f:
         f.write(json.dumps(man, ensure_ascii=False))
 
@@ -241,6 +282,12 @@ def run_stream(client, state, stream, args):
         collect(client, state, stream, src_by_uid, solutions)  # finish anything from an earlier run
     out = load_json(os.path.join(ROOT, 'data', f'{stream}-hi.json'), {})
     st = state.setdefault(stream, {'batches': [], 'tries': {}, 'failed': {}})
+    reused = reuse_translations(qs, out, solutions)
+    if reused:
+        print(f'[{stream}] reused the Hindi of {reused} identical questions')
+        if not args.dry_run:
+            save_json(os.path.join(ROOT, 'data', f'{stream}-hi.json'), out)
+            register(stream, len(out))
     todo = [q for q in qs if q['uid'] not in out and st['tries'].get(q['uid'], 0) < MAX_TRIES
             and (q['prompt_html'] or q['options'])]
     if args.sample:
@@ -278,14 +325,7 @@ def export_todo(stream, n, solutions):
     out_path = os.path.join(ROOT, 'data', f'{stream}-hi.json')
     out = load_json(out_path, {})
     qs = questions_of(stream)
-    # The same question often appears in several papers and in the textbook: reuse its Hindi.
-    key = lambda q: (q['prompt_html'], tuple(q['options']), q['solution_html'] if solutions else '')
-    done = {key(q): out[q['uid']] for q in qs if q['uid'] in out}
-    reused = 0
-    for q in qs:
-        if q['uid'] not in out and key(q) in done:
-            out[q['uid']] = done[key(q)]
-            reused += 1
+    reused = reuse_translations(qs, out, solutions)
     if reused:
         save_json(out_path, out)
         register(stream, len(out))
@@ -305,20 +345,40 @@ def import_file(stream, path, solutions):
     out_path = os.path.join(ROOT, 'data', f'{stream}-hi.json')
     out = load_json(out_path, {})
     got = load_json(path, {})
+    if not isinstance(out, dict):
+        raise ValueError(f'Existing Hindi data must be an object: {out_path}')
+    if not isinstance(got, dict):
+        raise ValueError('Translations file must be a JSON object keyed by question UID')
     ok, bad = 0, {}
     for uid, tr in got.items():
         src = src_by_uid.get(uid)
         if not src:
             bad[uid] = 'unknown uid'
             continue
-        tr = {'p': tr.get('p', ''), 'o': list(tr.get('o') or []), 's': tr.get('s', '')}
-        why = check(src, tr, solutions and bool(tr['s']))
+        if not isinstance(tr, dict):
+            bad[uid] = 'translation must be an object'
+            continue
+        opts = tr.get('o', [])
+        if (not isinstance(tr.get('p', ''), str) or not isinstance(tr.get('s', ''), str)
+                or not isinstance(opts, list) or any(not isinstance(option, str) for option in opts)):
+            bad[uid] = 'p and s must be strings; o must be a list of strings'
+            continue
+        tr = {'p': tr.get('p', ''), 'o': opts, 's': tr.get('s', '')}
+        why = check(src, tr, solutions)
         if why:
             bad[uid] = why
             continue
-        out[uid] = tr
+        entry = {'p': tr['p']}
+        if tr['o']:
+            entry['o'] = tr['o']
+        if solutions and tr['s']:
+            entry['s'] = tr['s']
+        elif isinstance(out.get(uid), dict) and out[uid].get('s'):
+            entry['s'] = out[uid]['s']
+        out[uid] = entry
         ok += 1
-    save_json(out_path, out)
+    if out:
+        save_json(out_path, out)
     register(stream, len(out))
     print(f'[{stream}] merged {ok} · {len(bad)} rejected · {len(out)} of {len(src_by_uid)} now in Hindi')
     for uid, why in bad.items():

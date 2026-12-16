@@ -629,7 +629,7 @@
           if (routeStream !== sid || view === 'home') return;
           const y = window.scrollY;
           if (view === 'chapter' && window.renderChapterBody) window.renderChapterBody();
-          else if (view === 'paper') { if (window.PaperGen && window.PaperGen.refresh) window.PaperGen.refresh(); }
+          else if (view === 'paper' || view === 'dpp') { if (window.PaperGen && window.PaperGen.refresh) window.PaperGen.refresh(); }
           else render();
           window.scrollTo({ top: y, behavior: 'instant' });
         }, 40);
@@ -735,7 +735,11 @@
         return resp.json();
       })
       .then(data => { HINDI_CACHE[streamId] = data || {}; return HINDI_CACHE[streamId]; })
-      .catch(() => { HINDI_CACHE[streamId] = {}; return HINDI_CACHE[streamId]; })
+      .catch(() => {
+        HINDI_CACHE[streamId] = {};
+        showToast('Hindi translations could not be loaded; untranslated questions will print in English.', 'err');
+        return HINDI_CACHE[streamId];
+      })
       .finally(() => { delete HINDI_PENDING[streamId]; });
     return HINDI_PENDING[streamId];
   }
@@ -954,6 +958,9 @@
         <span class="nav-title">${ICONS.download} Paper Generator</span>
         <span class="nav-count">New</span>
       </button>${textbookNav}
+      <button class="nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">
+        <span class="nav-title">${ICONS.mock} DPP Generator</span>
+      </button>
       <button class="nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">
         <span class="nav-title">${ICONS.review} Review Queue</span>
         <span class="nav-count">${reviewCount}</span>
@@ -2004,6 +2011,7 @@
         <button type="button" class="app-nav-item ${view === 'textbook' ? 'active' : ''}" onclick="navTo('textbook')">Textbook</button>
         <button type="button" class="app-nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">Review</button>
         <button type="button" class="app-nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">Paper</button>
+        <button type="button" class="app-nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">DPP</button>
         <button type="button" class="app-nav-item" onclick="toggleDrawer()">Chapters</button>
       `;
       return;
@@ -2014,6 +2022,7 @@
       <button type="button" class="app-nav-item ${view === 'mock' ? 'active' : ''}" onclick="navTo('mock')">Mock</button>
       <button type="button" class="app-nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">Review</button>
       <button type="button" class="app-nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">Paper</button>
+      <button type="button" class="app-nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">DPP</button>
       <button type="button" class="app-nav-item" onclick="toggleDrawer()">Chapters</button>
     `;
   }
@@ -2041,14 +2050,19 @@
     else if (view === 'archive') renderArchive();
     else if (view === 'textbook') renderTextbook();
     else if (view === 'paper') renderPaperGen();
+    else if (view === 'dpp') renderPaperGen('dpp');
   }
 
-  // Board Paper Generator lives in assets/paper.js (window.PaperGen); app.js only hosts it.
-  function renderPaperGen() {
+  // Paper and DPP generators share the paper/export engine in assets/paper.js.
+  function renderPaperGen(mode) {
     const m = document.getElementById('main');
-    if (window.PaperGen) { window.PaperGen.render(m); return; }
-    m.innerHTML = '<div class="panel" style="margin-top:24px;color:var(--muted);">Loading Paper Generator...</div>';
-    setTimeout(() => { if (view === 'paper') render(); }, 150);
+    if (window.PaperGen) {
+      if (mode === 'dpp') window.PaperGen.renderDpp(m);
+      else window.PaperGen.render(m);
+      return;
+    }
+    m.innerHTML = '<div class="panel" style="margin-top:24px;color:var(--muted);">Loading Generator...</div>';
+    setTimeout(() => { if (view === (mode === 'dpp' ? 'dpp' : 'paper')) render(); }, 150);
   }
 
   // Read-only bridge used by assets/paper.js (Board Paper Generator).

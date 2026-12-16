@@ -30,6 +30,7 @@ Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered P
 
 - **Hidden answers by default:** Attempt MCQs first for immediate verification or press `R` to reveal full step-by-step solutions.
 - **Paper-slot strategy:** Maps chapter marks and exam shortcuts (such as CS1 `Q.5` HTML vs C++ pairing and English `Q.4` writing templates).
+- **Daily Practice Paper (DPP) generator:** Available for every HSC, SSC and MHT CET subject; generate a random chapter-filtered set, then download a distinct two-column DPP layout, answer key or worked solutions as print-ready PDF/HTML.
 - **Textbook back-exercise solutions:** A separate *Textbook Solutions* tab per subject (Physics, Chemistry, Biology, Maths) shows chapter-wise Balbharati exercise questions grouped by exercise, with MCQ checking, hidden solutions, mastery, notes and review queue support. It never mixes into PYQ counts, papers or mock exams.
 - **Timed mock exams:** Sorts each past paper in original paper order with a 3-hour countdown and separate mock state.
 - **Keyboard navigation:** `J` / `K` move across cards, `1–4` answer MCQs, `R` toggles answers, `M` marks mastered, `F` queues review, and `Ctrl+K` opens quick chapter jump.
