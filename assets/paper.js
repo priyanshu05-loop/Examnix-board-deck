@@ -376,11 +376,11 @@
   const ACTIVITY_RE = /activit|complete the following/i;
   const SSC_PARTS = {
     'ssc-sci': {
-      sa2: { A: { title: 'Give scientific reasons', any: 2, re: /scientific reason/i }, B: { title: 'Answer the following', any: 3 } }
+      sa2: { A: { title: 'Give scientific reasons', any: 2, of: 3, re: /scientific reason/i }, B: { title: 'Answer the following', any: 3, of: 5 } }
     },
     'ssc-math': {
-      sa2: { A: { title: 'Complete the following activities', any: 2, re: ACTIVITY_RE }, B: { title: 'Solve the following', any: 4 } },
-      sa3: { A: { title: 'Complete the following activities', any: 1, re: ACTIVITY_RE }, B: { title: 'Solve the following', any: 2 }, extra: 'sa5' }
+      sa2: { A: { title: 'Complete the following activities', any: 2, of: 3, re: ACTIVITY_RE }, B: { title: 'Solve the following', any: 4, of: 5 } },
+      sa3: { A: { title: 'Complete the following activities', any: 1, of: 2, re: ACTIVITY_RE }, B: { title: 'Solve the following', any: 2, of: 4 }, extra: 'sa5' }
     }
   };
   /* A section whose questions can also be sent to a separate board question (SSC Maths Q.5, 3M any one):
@@ -1622,6 +1622,86 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     for (let i = 0; i < Math.min(10, list.length * 10); i++) out[list[i % list.length][0]]++;
     return out;
   }
+  /* Target-marks papers. A "unit" is one board question type with a fixed mark: a section, or one
+     part (A)/(B) of an SSC split question. attempt = questions that count ("any N"), count = printed. */
+  function secMark(id) {
+    const s = sections().find(x => x[0] === id);
+    if (!s) return 0;
+    const txt = s[1] + ' ' + (s[2] || '');
+    if (/\d\s*[–-]\s*\d+(?:\.\d+)?\s*Marks?\b/i.test(txt)) return 0; // a range such as "1–2 Marks"
+    const m = txt.match(/(\d+(?:\.\d+)?)\s*M(?:arks?)?\b/i);
+    if (m) return parseFloat(m[1]);
+    const fixed = app().stream && app().stream.tbSectionMarks;
+    return fixed && fixed[id] > 0 ? fixed[id] : 0;
+  }
+  function secAttempt(id) {
+    const hint = String((sections().find(x => x[0] === id) || [])[2] || '');
+    let m = hint.match(/any\s+(\d+)\s+of\s+(\d+)/i);
+    if (m) return { attempt: +m[1], count: +m[2] };
+    m = hint.match(/(\d+)\s*(?:compulsory|×)/i) || hint.match(/^(\d+)\s*MCQ/i);
+    if (m) return { attempt: +m[1], count: +m[1] };
+    return null;
+  }
+  // Board units of the stream, or null when a section has no fixed mark (English, CS: fill by marks).
+  function markUnits() {
+    const out = [];
+    for (const s of sections()) {
+      const k = s[0];
+      const mark = secMark(k), at = secAttempt(k);
+      if (!mark || !at) return null;
+      const c = partsCfg(k);
+      if (c && canSplit(k) && c.A.of && c.B.of) {
+        for (const p of ['A', 'B']) out.push({ key: k + ':' + p, sec: k, part: p, mark, attempt: c[p].any, count: c[p].of });
+      } else out.push({ key: k, sec: k, part: '', mark, attempt: at.attempt, count: at.count });
+    }
+    return out.length ? out : null;
+  }
+  function unitsTotal(units) { return Math.round(units.reduce((a, u) => a + Math.min(u.attempt, u.count) * u.mark, 0) * 10) / 10; }
+  function boardTotal() { const u = markUnits(); return u ? unitsTotal(u) : 0; }
+  // The board pattern scaled to T marks: same units and choices, fewer questions, exactly T where possible.
+  function planForMarks(T) {
+    const units = markUnits();
+    if (!units) return null;
+    const B = unitsTotal(units);
+    const plan = units.map(u => Object.assign({}, u, { board: u.attempt, boardCount: u.count, attempt: Math.max(0, Math.round(u.attempt * T / B)) }));
+    let diff = Math.round((T - unitsTotal(plan.map(u => Object.assign({}, u, { count: u.attempt })))) * 10) / 10;
+    const ratio = (u) => u.attempt / (u.board || 1);
+    for (let guard = 0; diff !== 0 && guard < 500; guard++) {
+      if (diff > 0) {
+        const fit = plan.filter(u => u.mark <= diff);
+        if (!fit.length) break;
+        const best = Math.max(...fit.map(u => u.mark));
+        const u = fit.filter(x => x.mark === best).sort((a, b) => ratio(a) - ratio(b))[0];
+        u.attempt++; diff -= u.mark;
+      } else {
+        const live = plan.filter(u => u.attempt > 0);
+        if (!live.length) break;
+        const fit = live.filter(u => u.mark <= -diff);
+        const pick = fit.length
+          ? fit.filter(x => x.mark === Math.max(...fit.map(y => y.mark))).sort((a, b) => ratio(b) - ratio(a))[0]
+          : live.sort((a, b) => a.mark - b.mark)[0];
+        pick.attempt--; diff += pick.mark;
+      }
+      diff = Math.round(diff * 10) / 10;
+    }
+    for (const u of plan) {
+      const extra = u.boardCount - u.board;
+      u.count = !u.attempt ? 0 : extra <= 0 ? u.attempt : u.attempt + Math.max(1, Math.round(u.attempt * extra / u.board));
+      if (u.count > MAX_QS) u.count = MAX_QS;
+    }
+    return plan;
+  }
+  function unitLabel(u) {
+    const info = secInfo(u.sec);
+    const lay = secLayout(u.sec);
+    const q = lay.q ? 'Q.' + lay.q + (u.part ? ' (' + u.part + ')' : '') + ' · ' : '';
+    const c = u.part ? partsCfg(u.sec) : null;
+    return q + (c ? c[u.part].title : info.name);
+  }
+  function setTarget(cfg, T) {
+    cfg.target = Math.max(1, Math.min(isCet() ? 300 : 200, Math.round(Number(T) || 0)));
+    cfg.plan = planForMarks(cfg.target);
+  }
   function ensureRandomCfg() {
     if (!randomCfg || randomCfg.sid !== S.sid || randomCfg.subj !== S.subj || randomCfg.mode !== activeMode) {
       const cet = isCet();
@@ -1629,8 +1709,9 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         sid: S.sid, subj: S.subj, mode: activeMode,
         chapters: new Set(app().stream.subjects[S.subj].meta.map(m => m.id)),
         counts: activeMode === 'dpp' ? dppBlueprint() : cet ? boardBlueprint() : chapterTestBlueprint(),
-        preset: activeMode === 'dpp' ? 'dpp' : cet ? 'board' : 'chapter'
+        preset: activeMode === 'dpp' ? 'dpp' : 'marks'
       };
+      if (activeMode !== 'dpp') setTarget(randomCfg, boardTotal() || (app().stream.group === 'ssc' ? 40 : app().streamId === 'eng' ? 80 : 50));
     }
     return randomCfg;
   }
@@ -1646,6 +1727,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     }).join('');
     const chRows = sub.meta.map(ch => `<label class="pg-rnd-ch"><input type="checkbox" ${cfg.chapters.has(ch.id) ? 'checked' : ''} onchange="PaperGen.rndCh('${esc(ch.id)}',this.checked)"> <span>${esc(ch.title)}</span></label>`).join('');
     const est = sections().reduce((a, s) => a + (cfg.counts[s[0]] || 0), 0);
+    if (activeMode !== 'dpp') return renderMarksPanel(cfg, avail, chRows);
     return `<div class="panel pg-random">
       <div class="pg-random-head"><h3>${activeMode === 'dpp' ? 'Daily Practice Paper' : 'Random board-pattern paper'}</h3>
         ${activeMode === 'dpp' ? `<span class="pg-hint">${est} questions configured · change counts or chapters below</span>` : `<div class="pg-seg"><button class="${cfg.preset === 'chapter' ? 'active' : ''}" onclick="PaperGen.rndPreset('chapter')">Unit test</button><button class="${cfg.preset === 'board' ? 'active' : ''}" onclick="PaperGen.rndPreset('board')">Full board pattern</button></div>`}
@@ -1656,6 +1738,145 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
       </div>
       <div class="pg-random-foot"><span class="pg-hint">Source: ${S.source === 'pyq' ? 'Board PYQs' : S.source === 'tb' ? 'Textbook' : 'PYQs + Textbook'} · ${est} questions requested · ${activeMode === 'dpp' ? 'replaces the current DPP set' : 'replaces current selection'}</span>
         <button class="btn primary" onclick="PaperGen.generateRandom()">Generate ${activeMode === 'dpp' ? 'DPP' : 'Paper'}</button></div>
+    </div>`;
+  }
+
+  function poolText(e) { return String(e.q.prompt_text || '') + ' ' + String(e.q.prompt_html || '').replace(/<[^>]+>/g, ' '); }
+  // Math-only stems all read "[math]" as text, so dedupe those by id instead.
+  function dedupeKey(e) {
+    const txt = String(e.q.prompt_text || '');
+    return !txt || txt.includes('[math]') ? 'uid:' + e.q.uid : txt.toLowerCase().replace(/\s+/g, ' ').slice(0, 160);
+  }
+  // Candidates for a unit, best first: own section and part, questions already worth the unit's mark first.
+  function unitCands(pool, u) {
+    const c = u.part ? partsCfg(u.sec) : null;
+    const home = homeOf(u.sec);
+    const list = pool.filter(e => {
+      if (e.sec !== u.sec && e.sec !== home) return false;
+      if (c) return (u.part === 'A') === c.A.re.test(poolText(e));
+      return true;
+    });
+    const rank = (e) => (e.sec === u.sec ? 0 : 2) + (Math.abs(e.marks - u.mark) < 0.01 ? 0 : 1)
+      + (home && ACTIVITY_RE.test(poolText(e)) ? 4 : 0);
+    return shuffled(list, Math.random).map(e => ({ e, r: rank(e) })).sort((a, b) => a.r - b.r).map(x => x.e);
+  }
+  // Fills the plan's units from the pool; a short unit hands its missing marks to units that still have questions.
+  function generateByPlan(cfg, pool) {
+    const plan = cfg.plan.map(u => Object.assign({}, u, { got: [] }));
+    const seen = new Set();
+    const cands = plan.map(u => unitCands(pool, u));
+    const take = (i) => {
+      const u = plan[i];
+      while (cands[i].length) {
+        const e = cands[i].shift();
+        const key = dedupeKey(e);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        u.got.push({ uid: e.q.uid, src: e.src, marks: u.mark, sec: u.sec, part: u.part || undefined });
+        return true;
+      }
+      return false;
+    };
+    let n = 0;
+    for (let i = 0; i < plan.length; i++) {
+      while (plan[i].got.length < plan[i].count && n < MAX_QS && take(i)) n++;
+    }
+    const scored = (u) => Math.min(u.attempt, u.got.length) * u.mark;
+    let missing = Math.round((cfg.target - plan.reduce((a, u) => a + scored(u), 0)) * 10) / 10;
+    const shortUnits = plan.filter(u => u.got.length < u.attempt).map(u => unitLabel(u).replace(/ · .*/, ''));
+    // Make up missing marks: biggest mark that still fits, from units with questions left.
+    for (let guard = 0; missing > 0 && guard < 300 && n < MAX_QS; guard++) {
+      const fit = plan.map((u, i) => ({ u, i })).filter(x => x.u.mark <= missing && cands[x.i].length);
+      if (!fit.length) break;
+      fit.sort((a, b) => b.u.mark - a.u.mark);
+      let done = false;
+      for (const { u, i } of fit) {
+        if (!take(i)) continue;
+        n++;
+        // A unit with choices grows its "any" by one; a full compulsory unit stays compulsory.
+        if (u.got.length > u.count) u.count = u.got.length;
+        if (u.attempt < u.got.length) u.attempt++;
+        missing = Math.round((missing - u.mark) * 10) / 10;
+        done = true;
+        break;
+      }
+      if (!done) break;
+    }
+    const items = [];
+    for (const s of sections()) for (const u of plan) if (u.sec === s[0]) items.push(...u.got);
+    // Notes: "Attempt any N" where a unit prints more questions than count.
+    const notes = {}, titles = Object.assign({}, S.paper.secTitles);
+    for (const u of plan) {
+      if (!u.got.length) continue;
+      const note = u.attempt > 0 && u.attempt < u.got.length ? 'Attempt any ' + u.attempt : '';
+      if (note) notes[u.key] = note;
+      if (u.part) titles[u.key] = partsCfg(u.sec)[u.part].title;
+    }
+    for (const it of items) if (!it.part) delete it.part;
+    return { items, notes, titles, shortUnits, missing };
+  }
+  // Subjects without fixed marks per section: take questions across sections until the marks add up.
+  function generateByMarks(cfg, pool) {
+    const secs = sections().map(s => s[0]);
+    const per = secs.map(k => shuffled(pool.filter(e => e.sec === k && e.marks > 0), Math.random));
+    const seen = new Set();
+    const items = [];
+    let left = cfg.target;
+    for (let progress = true; left > 0 && progress && items.length < MAX_QS;) {
+      progress = false;
+      for (let i = 0; i < per.length && left > 0; i++) {
+        const j = per[i].findIndex(e => e.marks <= left + 1e-9 && !seen.has(dedupeKey(e)));
+        if (j < 0) continue;
+        const e = per[i].splice(j, 1)[0];
+        seen.add(dedupeKey(e));
+        items.push({ uid: e.q.uid, src: e.src, marks: e.marks, sec: e.sec });
+        left = Math.round((left - e.marks) * 10) / 10;
+        progress = true;
+      }
+    }
+    items.sort((a, b) => secs.indexOf(a.sec) - secs.indexOf(b.sec));
+    return { items, notes: {}, titles: S.paper.secTitles || {}, shortUnits: [], missing: left };
+  }
+
+  // How many questions of a unit the chosen chapters hold.
+  function unitAvail(cfg, u) {
+    let n = 0;
+    const c = u.part ? partsCfg(u.sec) : null;
+    for (const chId of cfg.chapters) for (const e of chapterPool(chId)) {
+      if (e.sec !== u.sec && e.sec !== homeOf(u.sec)) continue;
+      if (c) { const a = c.A.re.test(poolText(e)); if ((u.part === 'A') !== a) continue; }
+      n++;
+    }
+    return n;
+  }
+  function planLine(cfg) {
+    const got = cfg.plan ? unitsTotal(cfg.plan) : cfg.target;
+    const ok = got === cfg.target;
+    return `<span class="${ok ? 'pg-ok' : 'pg-bad'}">= ${fmtM(got)} marks${ok ? '' : ' (target ' + cfg.target + ')'}</span>`;
+  }
+  function renderMarksPanel(cfg, avail, chRows) {
+    const B = boardTotal();
+    const quick = Array.from(new Set([20, 25, 30, B].filter(n => n > 0))).sort((a, b) => a - b);
+    const qBtns = quick.map(n => `<button class="${cfg.target === n ? 'active' : ''}" onclick="PaperGen.rndTarget(${n})">${n === B ? 'Board ' + n : n}</button>`).join('');
+    let rows;
+    if (cfg.plan) {
+      rows = cfg.plan.map((u, i) => `<div class="pg-rnd-sec"><span>${esc(unitLabel(u))}<small>${fmtM(u.mark)}M each · ${unitAvail(cfg, u)} available</small></span>
+        <span class="pg-rnd-in"><input type="number" min="0" max="60" title="Questions printed" value="${u.count}" oninput="PaperGen.rndUnit(${i},'count',this.value)"><em>any</em><input type="number" min="0" max="60" title="Questions that count (attempt any)" value="${u.attempt}" oninput="PaperGen.rndUnit(${i},'attempt',this.value)"></span></div>`).join('')
+        + `<div class="pg-hint pg-rnd-tot">Printed questions · “any” that count · <b id="pgRndTot">${planLine(cfg)}</b></div>`;
+    } else {
+      rows = sections().map(s => `<div class="pg-rnd-sec"><span>${esc(secInfo(s[0]).name)}<small>${avail[s[0]] || 0} available</small></span></div>`).join('')
+        + '<div class="pg-hint pg-rnd-tot">This subject has no fixed marks per section: questions are picked across the sections until they add up to the total.</div>';
+    }
+    return `<div class="panel pg-random">
+      <div class="pg-random-head"><h3>Random board-pattern paper</h3>
+        <div class="pg-rnd-target"><label>Total marks <input type="number" min="1" max="300" value="${cfg.target}" onchange="PaperGen.rndTarget(this.value)"></label><div class="pg-seg">${qBtns}</div></div>
+      </div>
+      <div class="pg-random-grid">
+        <div><div class="pg-lbl">Questions per section</div>${rows}</div>
+        <div><div class="pg-lbl">Chapters <button class="pg-link" onclick="PaperGen.rndAll(true)">All</button> · <button class="pg-link" onclick="PaperGen.rndAll(false)">None</button></div><div class="pg-rnd-chs">${chRows}</div></div>
+      </div>
+      <div class="pg-random-foot"><span class="pg-hint">Source: ${S.source === 'pyq' ? 'Board PYQs' : S.source === 'tb' ? 'Textbook' : 'PYQs + Textbook'} · board pattern scaled to ${cfg.target} marks · replaces current selection</span>
+        <button class="btn primary" onclick="PaperGen.generateRandom()">Generate ${cfg.target}-mark paper</button></div>
     </div>`;
   }
 
@@ -1961,12 +2182,36 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     rndCh(id, on) { const c = ensureRandomCfg(); if (on) c.chapters.add(id); else c.chapters.delete(id); },
     rndAll(on) { const c = ensureRandomCfg(); c.chapters = new Set(on ? app().stream.subjects[S.subj].meta.map(m => m.id) : []); rerender(); },
     rndPreset(p) { const c = ensureRandomCfg(); c.preset = p; c.counts = p === 'board' ? boardBlueprint() : chapterTestBlueprint(); rerender(); },
+    rndTarget(v) { const c = ensureRandomCfg(); setTarget(c, v); rerender(); },
+    rndUnit(i, field, v) {
+      const c = ensureRandomCfg();
+      const u = c.plan && c.plan[i];
+      if (!u) return;
+      u[field] = Math.max(0, Math.min(60, parseInt(v, 10) || 0));
+      const el = document.getElementById('pgRndTot');
+      if (el) el.innerHTML = planLine(c);
+    },
     generateRandom() {
       const c = ensureRandomCfg();
       if (!c.chapters.size) { toast('Pick at least one chapter.', 'err'); return; }
       if (S.source !== 'pyq' && !tbLoaded()) { toast('Textbook questions are still loading…', 'err'); return; }
       const pool = [];
       for (const chId of c.chapters) pool.push(...chapterPool(chId));
+      if (activeMode !== 'dpp') {
+        const r = c.plan ? generateByPlan(c, pool) : generateByMarks(c, pool);
+        if (!r.items.length) { toast('No questions found for that selection.', 'err'); return; }
+        S.items = r.items;
+        if (!isCet()) S.paper.groupSections = true;
+        S.paper.secNotes = r.notes;
+        S.paper.secTitles = r.titles;
+        S.ui.randomOpen = false;
+        S.ui.openCh = '__sel';
+        persistDraft(); rerender();
+        const got = paperTotals(S.items, S.paper).marks;
+        if (got === c.target) toast('Generated a ' + got + '-mark paper (' + S.items.length + ' questions).', 'ok');
+        else toast('Only ' + got + ' of ' + c.target + ' marks possible with the chosen chapters' + (r.shortUnits.length ? ' — short: ' + r.shortUnits.join(', ') : '') + '.', 'err');
+        return;
+      }
       const items = [];
       const seenText = new Set();
       let short = 0;
