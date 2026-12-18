@@ -86,8 +86,8 @@ for (const stream of manifest.streams) {
         if (!Array.isArray(q.options) || q.options.length < 2) {
           throw new Error(`${q.uid}: MCQ must have at least 2 options`);
         }
-        // MHT CET: -1 = the paper PDF's answer key could not be read for this question.
-        const minIdx = stream.group === 'mhtcet' ? -1 : 0;
+        // ExamSide streams may have questions whose answer key is not stated in the solution.
+        const minIdx = stream.group === 'mhtcet' || stream.group === 'neet' ? -1 : 0;
         if (
           typeof q.correct_idx !== 'number' ||
           q.correct_idx < minIdx ||

@@ -30,7 +30,7 @@ Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered P
 
 - **Hidden answers by default:** Attempt MCQs first for immediate verification or press `R` to reveal full step-by-step solutions.
 - **Paper-slot strategy:** Maps chapter marks and exam shortcuts (such as CS1 `Q.5` HTML vs C++ pairing and English `Q.4` writing templates).
-- **Daily Practice Paper (DPP) generator:** Available for every HSC, SSC and MHT CET subject; generate a random chapter-filtered set, then download a distinct two-column DPP layout, answer key or worked solutions as print-ready PDF/HTML.
+- **Paper and DPP generators:** Available for HSC, SSC, MHT CET and NEET subjects; generate chapter-filtered practice sets, use NEET subject-specific paper patterns, then download question papers, answer keys or worked solutions as print-ready PDF/HTML.
 - **Textbook back-exercise solutions:** A separate *Textbook Solutions* tab per subject (Physics, Chemistry, Biology, Maths) shows chapter-wise Balbharati exercise questions grouped by exercise, with MCQ checking, hidden solutions, mastery, notes and review queue support. It never mixes into PYQ counts, papers or mock exams.
 - **Timed mock exams:** Sorts each past paper in original paper order with a 3-hour countdown and separate mock state.
 - **Keyboard navigation:** `J` / `K` move across cards, `1–4` answer MCQs, `R` toggles answers, `M` marks mastered, `F` queues review, and `Ctrl+K` opens quick chapter jump.
@@ -98,6 +98,18 @@ python3 scripts/scrape-textbook.py --stream phy --chapters 1 --no-solutions  # q
 
 Progress is saved after every chapter. Maths uses two books: Part 1 maps to `math-01..07` and Part 2 to `math-08..15` (`ch_offset` 7). SSC books set their own chapter prefix (`subj`): `alg-`, `geo-`, `sci1-`, `sci2-`. SSC board questions are mapped to chapters by matching Shaalaa question ids with textbook questions, then by concept, then by keywords; keyword-mapped questions are listed in `.cache/ssc-pyq-mapping.txt` for review. To add another subject, add its Shaalaa book URL(s) to `BOOKS` in the script and rerun with `--stream <id>`.
 
+### Refreshing NEET PYQs
+
+The separate NEET card is registered when the importer writes its dataset and manifest entry. The importer covers every NEET/AIPMT paper currently listed by ExamSIDE; run it only when you have permission to retain and use that material. Start with a no-write parser check, then import the full archive:
+
+```bash
+python -m pip install pypdf
+python scripts/scrape-neet.py --check-only --papers neet-2024
+python scripts/scrape-neet.py
+```
+
+Question pages and PDFs are cached in `.cache/examside/`. The NEET question HTML is sharded under `data/neet/` and lazy-loaded separately from `data/neet.json`; existing stream data and routes are left unchanged. PDF answer keys are mapped only when numbering aligns with the source question list; uncertain keys stay unscored rather than being guessed.
+
 ## Cloud Sync & Vercel Setup (Deployment Note)
 
 1. In Supabase, open **SQL Editor** and run [`supabase_schema.sql`](supabase_schema.sql) to create the `boarddeck_profiles` table and Row Level Security policies.
@@ -118,11 +130,12 @@ Progress is saved after every chapter. Maths uses two books: Part 1 maps to `mat
 │   ├── supa-env.js        # Public Supabase endpoint stub (updated on Vercel build)
 │   └── sync.js            # Supabase Auth, timestamped merge, debounced cloud push
 ├── data/
-│   ├── manifest.json      # Lightweight index across all 6 streams
+│   ├── manifest.json      # Lightweight index across HSC, SSC, CET and NEET streams
 │   ├── *-textbook.json    # Textbook back-exercise solutions (lazy-loaded, separate from PYQs)
-│   └── *.json             # Isolated subject datasets (phy, chem, math, eng, cs, el)
+│   └── *.json             # Isolated subject datasets, including the NEET archive
 ├── scripts/
 │   ├── inject-env.mjs     # Vercel build script writing public env vars to assets/supa-env.js
+│   ├── scrape-neet.py     # ExamSIDE NEET/AIPMT importer -> data/neet.json and HTML shards
 │   ├── scrape-textbook.py # Shaalaa textbook-solutions scraper -> data/<stream>-textbook.json
 │   └── validate-data.mjs  # Schema, duplicate-ID & reference validator for data/*.json
 ├── index.html             # Application shell, MathJax 3 config & Vercel Analytics

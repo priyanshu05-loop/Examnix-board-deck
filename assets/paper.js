@@ -12,6 +12,7 @@
   const DRAFT_KEY = 'boarddeck_paper_draft_v1';
   const DPP_DRAFT_KEY = 'boarddeck_dpp_draft_v1';
   const MAX_QS = 150;
+  const maxPaperQuestions = () => isNeet() ? 200 : MAX_QS;
   const PAGE_SIZE = 25;
   const MARK_CHOICES = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 10, 12];
   const GROUPED_SECTIONS = { mcq: 'Select and write the correct answer:', vsa: 'Answer the following:', mcq_g: 'Do as directed:' };
@@ -39,6 +40,12 @@
     'Mark the correct option clearly. Rough work may be done on the question paper.',
     'Use of calculator or log table is not allowed.'
   ].join('\n');
+  const NEET_INSTRUCTIONS = [
+    'Choose the single correct option for each question.',
+    'Scoring: +4 for a correct answer, -1 for an incorrect answer, and 0 for an unanswered question.',
+    'Marks and answer keys are based on the selected past-paper questions.',
+    'Review the answer key and worked solutions after attempting the paper.'
+  ].join('\n');
 
   const app = () => window.BoardDeckApp;
   const esc = (s) => String(s == null ? '' : s)
@@ -48,6 +55,11 @@
   /* ───────────── persistence ───────────── */
   function readJSON(key, fallback) {
     try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v == null ? fallback : v; } catch (_) { return fallback; }
+  }
+  function questionSourceLabel(source, stream) {
+    if (source === 'tb') return 'Textbook';
+    const pyq = stream && stream.group === 'neet' ? 'Past-paper PYQs' : 'Board PYQs';
+    return source === 'both' ? pyq + ' + Textbook' : pyq;
   }
   function writeJSON(key, val) {
     try { localStorage.setItem(key, JSON.stringify(val)); return true; } catch (_) {
@@ -83,32 +95,38 @@
   function tbOnly() { return isSsc() && !app().stream.papersCount; }
   // MHT CET streams: MCQ-only, shift-wise papers with sharded HTML.
   function isCet() { const st = app() && app().stream; return !!(st && st.group === 'mhtcet'); }
+  function isNeet() { const st = app() && app().stream; return !!(st && st.group === 'neet'); }
   function cetDuration() {
     const mins = (app().stream && app().stream.examMinutes) || 90;
+    return mins + ' Minutes';
+  }
+  function neetDuration() {
+    const mins = (app().stream && app().stream.examMinutes) || 180;
     return mins + ' Minutes';
   }
 
   function newPaperSettings(subjTitle) {
     const ssc = isSsc();
     const cet = isCet();
+    const neet = isNeet();
     return {
       testName: '',
-      std: cet ? '' : ssc ? 'X' : 'XII',
+      std: cet || neet ? '' : ssc ? 'X' : 'XII',
       subjectLabel: subjTitle || '',
       date: todayISO(),
-      duration: cet ? cetDuration() : ssc ? '2 Hours' : '3 Hours',
+      duration: cet ? cetDuration() : neet ? neetDuration() : ssc ? '2 Hours' : '3 Hours',
       hideDateTime: false,
       numStart: 1,
       paperSet: 1,
       shuffleOpts: false,
-      groupSections: !cet,
+      groupSections: !cet && !neet,
       twoCol: false,
       density: 'normal',
       lang: 'en',
       pages: 0,
       hideMarks: false,
       remark: '',
-      instructions: cet ? CET_INSTRUCTIONS : ssc ? SSC_INSTRUCTIONS : DEFAULT_INSTRUCTIONS,
+      instructions: cet ? CET_INSTRUCTIONS : neet ? NEET_INSTRUCTIONS : ssc ? SSC_INSTRUCTIONS : DEFAULT_INSTRUCTIONS,
       secNotes: {},
       secTitles: {},
       saveOnDownload: true
@@ -649,7 +667,7 @@
 
   function dppHeaderHtml(ctx, kindLabel) {
     const p = ctx.paper, pr = ctx.profile;
-    const subject = [p.subjectLabel || ctx.subject, !isCet() && p.std ? 'Class ' + p.std : ''].filter(Boolean).join(' · ');
+    const subject = [p.subjectLabel || ctx.subject, !isCet() && !isNeet() && p.std ? 'Class ' + p.std : ''].filter(Boolean).join(' · ');
     return (pr.headerImg ? '<div class="hdr-img"><img src="' + pr.headerImg + '" alt=""></div>' : '') +
       '<div class="dpp-heading"><div class="dpp-title">' + esc(p.testName || tr('Daily Practice Paper')) + '</div>' +
       '<div class="dpp-subject">' + esc(subject) + '</div>' +
@@ -1432,7 +1450,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
             <button class="btn sm sidebar-expand-btn" onclick="toggleSidebarCollapse()" title="Expand sidebar">${A.ICONS.sidebar}</button>
             <div>
               <h1 class="page-title">${activeMode === 'dpp' ? 'DPP Generator' : 'Paper Generator'}</h1>
-              <div class="page-meta">${activeMode === 'dpp' ? 'Generate a daily random practice set, then review, customize, save, and download it' : 'Create a board-pattern question paper for your institute'} · ${esc(A.stream.name)}${S.editingId ? ' · <span style="color:var(--accent)">editing saved paper</span>' : ''}</div>
+              <div class="page-meta">${activeMode === 'dpp' ? 'Generate a daily random practice set, then review, customize, save, and download it' : isNeet() ? 'Build a custom paper from NEET/AIPMT questions, then export its answer key and solutions' : 'Create a board-pattern question paper for your institute'} · ${esc(A.stream.name)}${S.editingId ? ' · <span style="color:var(--accent)">editing saved paper</span>' : ''}</div>
             </div>
           </div>
         </div>
@@ -1453,15 +1471,15 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const subjKeys = Object.keys(st.subjects);
     const subjSeg = subjKeys.length > 1 ? `<div class="pg-seg">${subjKeys.map(k =>
       `<button class="${S.subj === k ? 'active' : ''}" onclick="PaperGen.setSubj('${esc(k)}')">${esc(st.subjects[k].code || st.subjects[k].navTitle || k)}</button>`).join('')}</div>` : '';
-    const srcSeg = hasTb && !tbOnly() ? `<div class="pg-seg">${[['pyq', 'Board PYQs'], ['tb', 'Textbook'], ['both', 'Both']].map(([k, l]) =>
+    const srcSeg = hasTb && !tbOnly() ? `<div class="pg-seg">${[['pyq', isNeet() ? 'Past-paper PYQs' : 'Board PYQs'], ['tb', 'Textbook'], ['both', isNeet() ? 'Past papers + Textbook' : 'Both']].map(([k, l]) =>
       `<button class="${S.source === k ? 'active' : ''}" onclick="PaperGen.setSource('${k}')">${l}</button>`).join('')}</div>` : '';
 
     const banner = activeMode === 'dpp' ? `<div class="pg-banner">
       <div class="pg-banner-ic">${A.ICONS.mock}</div>
-      <div class="pg-banner-txt">Build a fresh random practice set from ${hasTb ? '<b>PYQs and textbook questions</b>' : '<b>available subject questions</b>'}. Choose chapters and question counts, then review and configure the printable DPP.</div>
+      <div class="pg-banner-txt">Build a fresh random practice set from ${hasTb ? '<b>PYQs and textbook questions</b>' : isNeet() ? '<b>NEET/AIPMT past-paper questions</b>' : '<b>available subject questions</b>'}. Choose chapters and question counts, then review and configure the printable DPP.</div>
     </div>` : `<div class="pg-banner">
       <div class="pg-banner-ic">${A.ICONS.mock}</div>
-      <div class="pg-banner-txt">Pick questions chapter-wise from ${tbOnly() ? 'the <b>Balbharati textbook exercises</b>' : `<b>${st.papersCount || ''} board papers</b>${hasTb ? ' and the <b>textbook exercises</b>' : ''}`}, or let us build a <b>random board-pattern paper</b> in one tap.</div>
+      <div class="pg-banner-txt">Pick questions chapter-wise from ${tbOnly() ? 'the <b>Balbharati textbook exercises</b>' : `<b>${st.papersCount || ''} ${isNeet() ? 'NEET/AIPMT past papers' : 'board papers'}</b>${hasTb ? ' and the <b>textbook exercises</b>' : ''}`}, or let us build a <b>${isNeet() ? 'random NEET practice paper' : 'random board-pattern paper'}</b> in one tap.</div>
       <button class="btn sm primary" onclick="PaperGen.toggleRandom()">${S.ui.randomOpen ? 'Close Random' : 'Random Paper'}</button>
     </div>`;
 
@@ -1605,7 +1623,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     for (const s of sections()) {
       const hint = String(s[2] || '');
       let n = (hint.match(/of\s+(\d+)/i) || [])[1] || (hint.match(/^(\d+)/) || [])[1] || (hint.match(/(\d+)\s*(?:Compulsory|×)/i) || [])[1];
-      out[s[0]] = Math.min(isCet() ? MAX_QS : 20, parseInt(n, 10) || 4);
+      out[s[0]] = Math.min(isCet() || isNeet() ? maxPaperQuestions() : 20, parseInt(n, 10) || 4);
     }
     return out;
   }
@@ -1627,6 +1645,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   function secMark(id) {
     const s = sections().find(x => x[0] === id);
     if (!s) return 0;
+    if (isNeet()) return 4;
     const txt = s[1] + ' ' + (s[2] || '');
     if (/\d\s*[–-]\s*\d+(?:\.\d+)?\s*Marks?\b/i.test(txt)) return 0; // a range such as "1–2 Marks"
     const m = txt.match(/(\d+(?:\.\d+)?)\s*M(?:arks?)?\b/i);
@@ -1634,7 +1653,14 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const fixed = app().stream && app().stream.tbSectionMarks;
     return fixed && fixed[id] > 0 ? fixed[id] : 0;
   }
+  function neetSubjectQuestionCount() {
+    return S && S.subj === 'neetb' ? 90 : 45;
+  }
   function secAttempt(id) {
+    if (isNeet()) {
+      const count = neetSubjectQuestionCount();
+      return { attempt: count, count };
+    }
     const hint = String((sections().find(x => x[0] === id) || [])[2] || '');
     let m = hint.match(/any\s+(\d+)\s+of\s+(\d+)/i);
     if (m) return { attempt: +m[1], count: +m[2] };
@@ -1687,7 +1713,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     for (const u of plan) {
       const extra = u.boardCount - u.board;
       u.count = !u.attempt ? 0 : extra <= 0 ? u.attempt : u.attempt + Math.max(1, Math.round(u.attempt * extra / u.board));
-      if (u.count > MAX_QS) u.count = MAX_QS;
+      if (u.count > maxPaperQuestions()) u.count = maxPaperQuestions();
     }
     return plan;
   }
@@ -1699,16 +1725,17 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     return q + (c ? c[u.part].title : info.name);
   }
   function setTarget(cfg, T) {
-    cfg.target = Math.max(1, Math.min(isCet() ? 300 : 200, Math.round(Number(T) || 0)));
+    cfg.target = Math.max(1, Math.min(isNeet() ? 800 : isCet() ? 300 : 200, Math.round(Number(T) || 0)));
     cfg.plan = planForMarks(cfg.target);
   }
   function ensureRandomCfg() {
     if (!randomCfg || randomCfg.sid !== S.sid || randomCfg.subj !== S.subj || randomCfg.mode !== activeMode) {
       const cet = isCet();
+      const neet = isNeet();
       randomCfg = {
         sid: S.sid, subj: S.subj, mode: activeMode,
         chapters: new Set(app().stream.subjects[S.subj].meta.map(m => m.id)),
-        counts: activeMode === 'dpp' ? dppBlueprint() : cet ? boardBlueprint() : chapterTestBlueprint(),
+        counts: activeMode === 'dpp' ? dppBlueprint() : cet || neet ? boardBlueprint() : chapterTestBlueprint(),
         preset: activeMode === 'dpp' ? 'dpp' : 'marks'
       };
       if (activeMode !== 'dpp') setTarget(randomCfg, boardTotal() || (app().stream.group === 'ssc' ? 40 : app().streamId === 'eng' ? 80 : 50));
@@ -1723,7 +1750,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const secRows = sections().map(s => {
       const k = s[0];
       return `<label class="pg-rnd-sec"><span>${esc(secInfo(k).name)}<small>${avail[k] || 0} available</small></span>
-        <input type="number" min="0" max="60" value="${cfg.counts[k] || 0}" oninput="PaperGen.rndCount('${esc(k)}',this.value)"></label>`;
+        <input type="number" min="0" max="${isNeet() ? maxPaperQuestions() : 60}" value="${cfg.counts[k] || 0}" oninput="PaperGen.rndCount('${esc(k)}',this.value)"></label>`;
     }).join('');
     const chRows = sub.meta.map(ch => `<label class="pg-rnd-ch"><input type="checkbox" ${cfg.chapters.has(ch.id) ? 'checked' : ''} onchange="PaperGen.rndCh('${esc(ch.id)}',this.checked)"> <span>${esc(ch.title)}</span></label>`).join('');
     const est = sections().reduce((a, s) => a + (cfg.counts[s[0]] || 0), 0);
@@ -1736,7 +1763,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         <div><div class="pg-lbl">Questions per section</div>${secRows}</div>
         <div><div class="pg-lbl">Chapters <button class="pg-link" onclick="PaperGen.rndAll(true)">All</button> · <button class="pg-link" onclick="PaperGen.rndAll(false)">None</button></div><div class="pg-rnd-chs">${chRows}</div></div>
       </div>
-      <div class="pg-random-foot"><span class="pg-hint">Source: ${S.source === 'pyq' ? 'Board PYQs' : S.source === 'tb' ? 'Textbook' : 'PYQs + Textbook'} · ${est} questions requested · ${activeMode === 'dpp' ? 'replaces the current DPP set' : 'replaces current selection'}</span>
+      <div class="pg-random-foot"><span class="pg-hint">Source: ${esc(questionSourceLabel(S.source, app().stream))} · ${est} questions requested · ${activeMode === 'dpp' ? 'replaces the current DPP set' : 'replaces current selection'}</span>
         <button class="btn primary" onclick="PaperGen.generateRandom()">Generate ${activeMode === 'dpp' ? 'DPP' : 'Paper'}</button></div>
     </div>`;
   }
@@ -1779,13 +1806,13 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     };
     let n = 0;
     for (let i = 0; i < plan.length; i++) {
-      while (plan[i].got.length < plan[i].count && n < MAX_QS && take(i)) n++;
+      while (plan[i].got.length < plan[i].count && n < maxPaperQuestions() && take(i)) n++;
     }
     const scored = (u) => Math.min(u.attempt, u.got.length) * u.mark;
     let missing = Math.round((cfg.target - plan.reduce((a, u) => a + scored(u), 0)) * 10) / 10;
     const shortUnits = plan.filter(u => u.got.length < u.attempt).map(u => unitLabel(u).replace(/ · .*/, ''));
     // Make up missing marks: biggest mark that still fits, from units with questions left.
-    for (let guard = 0; missing > 0 && guard < 300 && n < MAX_QS; guard++) {
+    for (let guard = 0; missing > 0 && guard < 300 && n < maxPaperQuestions(); guard++) {
       const fit = plan.map((u, i) => ({ u, i })).filter(x => x.u.mark <= missing && cands[x.i].length);
       if (!fit.length) break;
       fit.sort((a, b) => b.u.mark - a.u.mark);
@@ -1822,7 +1849,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     const seen = new Set();
     const items = [];
     let left = cfg.target;
-    for (let progress = true; left > 0 && progress && items.length < MAX_QS;) {
+    for (let progress = true; left > 0 && progress && items.length < maxPaperQuestions();) {
       progress = false;
       for (let i = 0; i < per.length && left > 0; i++) {
         const j = per[i].findIndex(e => e.marks <= left + 1e-9 && !seen.has(dedupeKey(e)));
@@ -1857,25 +1884,25 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   function renderMarksPanel(cfg, avail, chRows) {
     const B = boardTotal();
     const quick = Array.from(new Set([20, 25, 30, B].filter(n => n > 0))).sort((a, b) => a - b);
-    const qBtns = quick.map(n => `<button class="${cfg.target === n ? 'active' : ''}" onclick="PaperGen.rndTarget(${n})">${n === B ? 'Board ' + n : n}</button>`).join('');
+    const qBtns = quick.map(n => `<button class="${cfg.target === n ? 'active' : ''}" onclick="PaperGen.rndTarget(${n})">${n === B ? (isNeet() ? 'NEET ' : 'Board ') + n : n}</button>`).join('');
     let rows;
     if (cfg.plan) {
       rows = cfg.plan.map((u, i) => `<div class="pg-rnd-sec"><span>${esc(unitLabel(u))}<small>${fmtM(u.mark)}M each · ${unitAvail(cfg, u)} available</small></span>
-        <span class="pg-rnd-in"><input type="number" min="0" max="60" title="Questions printed" value="${u.count}" oninput="PaperGen.rndUnit(${i},'count',this.value)"><em>any</em><input type="number" min="0" max="60" title="Questions that count (attempt any)" value="${u.attempt}" oninput="PaperGen.rndUnit(${i},'attempt',this.value)"></span></div>`).join('')
+        <span class="pg-rnd-in"><input type="number" min="0" max="${isNeet() ? maxPaperQuestions() : 60}" title="Questions printed" value="${u.count}" oninput="PaperGen.rndUnit(${i},'count',this.value)"><em>any</em><input type="number" min="0" max="${isNeet() ? maxPaperQuestions() : 60}" title="Questions that count (attempt any)" value="${u.attempt}" oninput="PaperGen.rndUnit(${i},'attempt',this.value)"></span></div>`).join('')
         + `<div class="pg-hint pg-rnd-tot">Printed questions · “any” that count · <b id="pgRndTot">${planLine(cfg)}</b></div>`;
     } else {
       rows = sections().map(s => `<div class="pg-rnd-sec"><span>${esc(secInfo(s[0]).name)}<small>${avail[s[0]] || 0} available</small></span></div>`).join('')
         + '<div class="pg-hint pg-rnd-tot">This subject has no fixed marks per section: questions are picked across the sections until they add up to the total.</div>';
     }
     return `<div class="panel pg-random">
-      <div class="pg-random-head"><h3>Random board-pattern paper</h3>
-        <div class="pg-rnd-target"><label>Total marks <input type="number" min="1" max="300" value="${cfg.target}" onchange="PaperGen.rndTarget(this.value)"></label><div class="pg-seg">${qBtns}</div></div>
+      <div class="pg-random-head"><h3>${isNeet() ? 'Random NEET ' + esc(subjectTitle(app().stream, S.subj)) + ' paper' : 'Random board-pattern paper'}</h3>
+        <div class="pg-rnd-target"><label>Total marks <input type="number" min="1" max="${isNeet() ? 800 : 300}" value="${cfg.target}" onchange="PaperGen.rndTarget(this.value)"></label><div class="pg-seg">${qBtns}</div></div>
       </div>
       <div class="pg-random-grid">
         <div><div class="pg-lbl">Questions per section</div>${rows}</div>
         <div><div class="pg-lbl">Chapters <button class="pg-link" onclick="PaperGen.rndAll(true)">All</button> · <button class="pg-link" onclick="PaperGen.rndAll(false)">None</button></div><div class="pg-rnd-chs">${chRows}</div></div>
       </div>
-      <div class="pg-random-foot"><span class="pg-hint">Source: ${S.source === 'pyq' ? 'Board PYQs' : S.source === 'tb' ? 'Textbook' : 'PYQs + Textbook'} · board pattern scaled to ${cfg.target} marks · replaces current selection</span>
+      <div class="pg-random-foot"><span class="pg-hint">Source: ${questionSourceLabel(S.source, app().stream)} · ${isNeet() ? esc(subjectTitle(app().stream, S.subj)) + ' pattern scaled to ' : 'board pattern scaled to '}${cfg.target} marks · replaces current selection</span>
         <button class="btn primary" onclick="PaperGen.generateRandom()">Generate ${cfg.target}-mark paper</button></div>
     </div>`;
   }
@@ -1970,7 +1997,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         </div>
         <div class="pg-group"><div class="pg-group-t">${isDpp ? 'DPP details' : 'Test details'}</div>
           ${field('Test Name', `<input type="text" placeholder="e.g. Unit Test 1 — Rotational Dynamics" value="${esc(p.testName)}" oninput="PaperGen.set('testName',this.value)">`)}
-          ${!isDpp && !isCet() ? field('Standard', `<select onchange="PaperGen.set('std',this.value)">${['XII', 'XI', 'X', 'IX', ''].map(s => `<option value="${s}" ${p.std === s ? 'selected' : ''}>${s || '— hide —'}</option>`).join('')}</select>`) : ''}
+          ${!isDpp && !isCet() && !isNeet() ? field('Standard', `<select onchange="PaperGen.set('std',this.value)">${['XII', 'XI', 'X', 'IX', ''].map(s => `<option value="${s}" ${p.std === s ? 'selected' : ''}>${s || '— hide —'}</option>`).join('')}</select>`) : ''}
           ${field('Subject', `<input type="text" value="${esc(p.subjectLabel)}" oninput="PaperGen.set('subjectLabel',this.value)">`)}
           ${isDpp ? '' : field('Date', `<input type="date" value="${esc(p.date)}" onchange="PaperGen.set('date',this.value)">`)}
           ${isDpp ? '' : field('Time', `<input type="text" placeholder="3 Hours" value="${esc(p.duration)}" oninput="PaperGen.set('duration',this.value)">`)}
@@ -2090,7 +2117,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
   }
 
   function addItem(q, src) {
-    if (S.items.length >= MAX_QS) { toast('A paper can have at most ' + MAX_QS + ' questions.', 'err'); return false; }
+    if (S.items.length >= maxPaperQuestions()) { toast('A paper can have at most ' + maxPaperQuestions() + ' questions.', 'err'); return false; }
     S.items.push(makeItem(q, src));
     return true;
   }
@@ -2105,6 +2132,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         const st = app().stream;
         const chs = new Set(S.items.map(i => (lookup(i.uid) || {}).q).filter(Boolean).map(q => q.chapter_id));
         S.paper.testName = isCet() ? 'MHT CET Practice Paper — ' + (st.name || subjectTitle(st, S.subj))
+          : isNeet() ? 'NEET Practice Paper — ' + subjectTitle(st, S.subj)
           : chs.size === 1 ? chapterName(Array.from(chs)[0]).replace(/^\d+\.\s*/, '') + ' — Test'
             : subjectTitle(st, S.subj) + ' Test';
       }
@@ -2178,7 +2206,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
     remove(i) { S.items.splice(i, 1); persistDraft(); rerender(); },
 
     toggleRandom() { S.ui.randomOpen = !S.ui.randomOpen; rerender(); },
-    rndCount(k, v) { ensureRandomCfg().counts[k] = Math.max(0, Math.min(isCet() ? MAX_QS : 60, parseInt(v, 10) || 0)); },
+    rndCount(k, v) { ensureRandomCfg().counts[k] = Math.max(0, Math.min(isCet() || isNeet() ? maxPaperQuestions() : 60, parseInt(v, 10) || 0)); },
     rndCh(id, on) { const c = ensureRandomCfg(); if (on) c.chapters.add(id); else c.chapters.delete(id); },
     rndAll(on) { const c = ensureRandomCfg(); c.chapters = new Set(on ? app().stream.subjects[S.subj].meta.map(m => m.id) : []); rerender(); },
     rndPreset(p) { const c = ensureRandomCfg(); c.preset = p; c.counts = p === 'board' ? boardBlueprint() : chapterTestBlueprint(); rerender(); },
@@ -2187,7 +2215,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
       const c = ensureRandomCfg();
       const u = c.plan && c.plan[i];
       if (!u) return;
-      u[field] = Math.max(0, Math.min(60, parseInt(v, 10) || 0));
+      u[field] = Math.max(0, Math.min(isNeet() ? maxPaperQuestions() : 60, parseInt(v, 10) || 0));
       const el = document.getElementById('pgRndTot');
       if (el) el.innerHTML = planLine(c);
     },
@@ -2201,7 +2229,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         const r = c.plan ? generateByPlan(c, pool) : generateByMarks(c, pool);
         if (!r.items.length) { toast('No questions found for that selection.', 'err'); return; }
         S.items = r.items;
-        if (!isCet()) S.paper.groupSections = true;
+        if (!isCet() && !isNeet()) S.paper.groupSections = true;
         S.paper.secNotes = r.notes;
         S.paper.secTitles = r.titles;
         S.ui.randomOpen = false;
@@ -2221,7 +2249,7 @@ if(document.readyState==='complete')go();else window.addEventListener('load',go)
         const cand = shuffled(pool.filter(e => e.sec === s[0]), Math.random);
         let got = 0;
         for (const e of cand) {
-          if (got >= want || items.length >= MAX_QS) break;
+          if (got >= want || items.length >= maxPaperQuestions()) break;
           // Math-only stems all read "[math]" as text, so dedupe those by id instead.
           const txt = String(e.q.prompt_text || '');
           const key = !txt || txt.includes('[math]') ? 'uid:' + e.q.uid : txt.toLowerCase().replace(/\s+/g, ' ').slice(0, 160);

@@ -121,8 +121,21 @@
       explain: '<i>K</i> = &frac12;<i>mv</i>&sup2; = &frac12; × 2 × 3&sup2; = 9 J.'
     }
   ];
+  const HERO_SAMPLES_NEET = [
+    {
+      id: 'neet-biology',
+      tab: 'Biology',
+      tag: 'NEET · Cell Biology · 4M',
+      isMath: false,
+      prompt: 'Which cell organelle is primarily responsible for ATP production?',
+      options: ['Ribosome', 'Mitochondrion', 'Golgi apparatus', 'Lysosome'],
+      correct: 1,
+      explain: 'Mitochondria generate most of the ATP used by eukaryotic cells through cellular respiration.'
+    }
+  ];
   function heroSamples() {
     if (homeBoard === 'cet') return HERO_SAMPLES_CET;
+    if (homeBoard === 'neet') return HERO_SAMPLES_NEET;
     return homeBoard === 'ssc' && HERO_SAMPLES_SSC.length ? HERO_SAMPLES_SSC : HERO_SAMPLES;
   }
 
@@ -307,7 +320,7 @@
   // Interactive hero demo state
   let heroTabIdx = 0;
   const HOME_BOARD_KEY = 'boarddeck_home_board';
-  const HOME_BOARDS = ['hsc', 'ssc', 'cet'];
+  const HOME_BOARDS = ['hsc', 'ssc', 'cet', 'neet'];
   let homeBoard = (() => { try { const b = localStorage.getItem(HOME_BOARD_KEY); return HOME_BOARDS.includes(b) ? b : 'hsc'; } catch (e) { return 'hsc'; } })();
   let heroDemoAnswer = null;
 
@@ -473,6 +486,7 @@
     if (streamId === 'phy' || streamId === 'chem') return { marks: '70M · 3h 00m', secs: 10800 };
     if (streamId === 'math' || streamId === 'eng') return { marks: '80M · 3h 00m', secs: 10800 };
     if (isSscStream(streamId)) return { marks: '40M · 2h 00m', secs: 7200 };
+    if (isNeetStream(streamId)) return { marks: '720M · 3h 00m', secs: 10800 };
     // MHT CET: Physics + Chemistry share 90 min (45 each, 1M per Q); Mathematics 90 min (2M per Q).
     if (isCetStream(streamId)) return streamId === 'mhtcet-math' ? { marks: '100M · 1h 30m', secs: 5400 } : { marks: '50M · 0h 45m', secs: 2700 };
     return { marks: '50M · 3h 00m', secs: 10800 };
@@ -550,7 +564,7 @@
   }
 
   function streamAllowsMathJax(streamId) {
-    return streamId === 'phy' || streamId === 'chem' || streamId === 'math' || isSscStream(streamId);
+    return streamId === 'phy' || streamId === 'chem' || streamId === 'math' || isSscStream(streamId) || isNeetStream(streamId);
   }
 
   async function ensureStreamLoaded(streamId) {
@@ -671,7 +685,13 @@
     const meta = getStreamManifest(streamId);
     return !!(meta && meta.group === 'mhtcet');
   }
-  function boardLabel(streamId) { return isCetStream(streamId) ? 'MHT CET' : isSscStream(streamId) ? 'SSC' : 'HSC'; }
+  function isNeetStream(streamId) {
+    const meta = getStreamManifest(streamId);
+    return !!(meta && meta.group === 'neet');
+  }
+  function boardLabel(streamId) {
+    return isNeetStream(streamId) ? 'NEET' : isCetStream(streamId) ? 'MHT CET' : isSscStream(streamId) ? 'SSC' : 'HSC';
+  }
   // An SSC stream without board papers yet only has textbook views.
   function isTextbookOnly(streamId) {
     const meta = getStreamManifest(streamId);
@@ -996,10 +1016,12 @@
     const elective = MANIFEST.streams.filter(s => s.group === 'elective');
     const sscStreams = MANIFEST.streams.filter(s => s.group === 'ssc');
     const cetStreams = MANIFEST.streams.filter(s => s.group === 'mhtcet');
-    const hscStreams = MANIFEST.streams.filter(s => s.group !== 'ssc' && s.group !== 'mhtcet');
+    const neetStreams = MANIFEST.streams.filter(s => s.group === 'neet');
+    const hscStreams = MANIFEST.streams.filter(s => !['ssc', 'mhtcet', 'neet'].includes(s.group));
     const ssc = homeBoard === 'ssc';
     const cet = homeBoard === 'cet';
-    const boardStreams = cet ? cetStreams : ssc ? sscStreams : hscStreams;
+    const neet = homeBoard === 'neet';
+    const boardStreams = neet ? neetStreams : cet ? cetStreams : ssc ? sscStreams : hscStreams;
     const totalQs = boardStreams.reduce((acc, s) => acc + s.questionCount, 0);
 
     let resumeHtml = '';
@@ -1040,9 +1062,10 @@
           </div>
           <div class="subj-actions" onclick="event.stopPropagation()">
             <button class="btn" onclick="openStream('${st.id}','overview')">Open ${escapeHtml(st.short)} ${ICONS.arrow}</button>
-            <div style="display:flex;gap:8px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn sm" onclick="openStream('${st.id}','mock')">Mock (${st.papersCount})</button>
               <button class="btn sm" onclick="openStream('${st.id}','chapter')">Drill</button>
+              ${st.group === 'neet' ? `<button class="btn sm" onclick="openStream('${st.id}','paper')">Paper</button><button class="btn sm" onclick="openStream('${st.id}','dpp')">DPP</button>` : ''}
             </div>
           </div>
         </div>
@@ -1092,6 +1115,7 @@
           <button class="seg-tab" role="tab" aria-selected="${homeBoard === 'hsc'}" onclick="setHomeBoard('hsc')">HSC · Class 12</button>
           <button class="seg-tab" role="tab" aria-selected="${homeBoard === 'ssc'}" onclick="setHomeBoard('ssc')">SSC · Class 10</button>
           ${cetStreams.length ? `<button class="seg-tab" role="tab" aria-selected="${cet}" onclick="setHomeBoard('cet')">MHT CET · PCM</button>` : ''}
+          ${neetStreams.length ? `<button class="seg-tab" role="tab" aria-selected="${neet}" onclick="setHomeBoard('neet')">NEET · Medical</button>` : ''}
         </div>
       </div>`;
 
@@ -1129,6 +1153,15 @@
           </div>
           <div class="subject-grid">
             ${cetStreams.map(renderStreamCard).join('')}
+          </div>`;
+
+    const neetGroups = `
+          <div class="group-head">
+            <h2>NEET · Biology, Chemistry &amp; Physics</h2>
+            <span>NEET/AIPMT papers ${escapeHtml((neetStreams[0] && neetStreams[0].yearRange) || '')} · full explanations (source: ExamSIDE)</span>
+          </div>
+          <div class="subject-grid">
+            ${neetStreams.map(renderStreamCard).join('')}
           </div>`;
 
     function buildHeroDemoInner() {
@@ -1181,7 +1214,7 @@
           <div class="home-brand">
             <span class="brand-dot"></span>
             <span class="home-brand-title">Examnix-Boarddeck</span>
-            <span class="tag mono">${cet ? 'MHT CET' : ssc ? 'SSC 10' : 'HSC 12'}</span>
+            <span class="tag mono">${neet ? 'NEET' : cet ? 'MHT CET' : ssc ? 'SSC 10' : 'HSC 12'}</span>
           </div>
           <div class="home-header-actions">
             <button class="btn sm" onclick="openCmdModal()" aria-label="Search subjects or chapters">${ICONS.search} <span class="hide-xs">Jump</span> <span class="kbd">Ctrl+K</span></button>
@@ -1232,24 +1265,26 @@
             <div class="home-hero">
               <div class="hero-eyebrow" data-enter="1">
                 <span class="dot"></span>
-                <span>${cet ? 'MHT CET · PCM Entrance' : ssc ? 'Maharashtra SSC · Class 10 Maths &amp; Science' : 'Maharashtra HSC · Class 12 Science &amp; Bifocal'}</span>
+                <span>${neet ? 'NEET · Medical Entrance' : cet ? 'MHT CET · PCM Entrance' : ssc ? 'Maharashtra SSC · Class 10 Maths &amp; Science' : 'Maharashtra HSC · Class 12 Science &amp; Bifocal'}</span>
               </div>
-              <h1 data-enter="2">${cet ? 'MHT CET, every shift, mapped.' : ssc ? 'SSC boards, engineered to the mark.' : 'HSC boards, engineered to the mark.'}</h1>
-              <p data-enter="3">${cet
+              <h1 data-enter="2">${neet ? 'NEET PYQs, all subjects, mapped.' : cet ? 'MHT CET, every shift, mapped.' : ssc ? 'SSC boards, engineered to the mark.' : 'HSC boards, engineered to the mark.'}</h1>
+              <p data-enter="3">${neet
+                ? `NEET and AIPMT papers across ${neetStreams.length ? Object.keys(neetStreams[0].mcqUids).length.toLocaleString() : 'all'} objective questions, chapter-mapped with answer explanations. Drill by subject, practise a past paper, or generate a paper.`
+                : cet
                 ? `Every ${escapeHtml((cetStreams[0] && cetStreams[0].yearRange) || '')} MHT CET shift, chapter-mapped with answer keys and full solutions. Drill by chapter, sit a shift as a timed mock, or generate your own paper.`
                 : ssc
                 ? 'Chapter-mapped 2020–2026 board PYQs, Balbharati textbook solutions, and 2-hour 40-mark mocks for Algebra, Geometry and Science Part 1 &amp; 2.'
                 : `Chapter-mapped PYQs, verified repeat patterns, and 3-hour timed mocks across ${hscStreams.length} isolated exam streams.`}</p>
               <div class="hero-cta-row" data-enter="4">
                 <button class="btn primary" onclick="document.getElementById('subjectsDirectory')?.scrollIntoView({behavior:'smooth'})">Explore Subjects ${ICONS.arrow}</button>
-                <button class="btn" onclick="setHomeBoard('${ssc || cet ? 'hsc' : 'ssc'}', true)">${ssc || cet ? 'HSC Class 12' : 'SSC Class 10'}</button>
+                <button class="btn" onclick="setHomeBoard('${ssc || cet || neet ? 'hsc' : 'ssc'}', true)">${ssc || cet || neet ? 'HSC Class 12' : 'SSC Class 10'}</button>
                 <button class="btn" onclick="openSyncModal()">${ICONS.cloud} ${syncStatus.user ? 'Cloud Synced' : 'Sign In & Sync'}</button>
               </div>
               <div class="hero-proof" data-enter="5">
-                <div><div class="hero-proof-val mono">${totalQs.toLocaleString()}</div><div class="hero-proof-lbl">${cet ? 'CET questions' : 'Board questions'}</div></div>
-                <div><div class="hero-proof-val mono">${cet ? cetPapers : ssc ? '4' : '6'}</div><div class="hero-proof-lbl">${cet ? 'Shift papers' : ssc ? 'Board papers' : 'Exam streams'}</div></div>
+                <div><div class="hero-proof-val mono">${totalQs.toLocaleString()}</div><div class="hero-proof-lbl">${neet ? 'NEET questions' : cet ? 'CET questions' : 'Board questions'}</div></div>
+                <div><div class="hero-proof-val mono">${neet ? (neetStreams[0] && neetStreams[0].papersCount) || 0 : cet ? cetPapers : ssc ? '4' : '6'}</div><div class="hero-proof-lbl">${neet || cet ? 'Past papers' : ssc ? 'Board papers' : 'Exam streams'}</div></div>
                 <div><div class="hero-proof-val mono">${repeatTotal.toLocaleString()}</div><div class="hero-proof-lbl">Repeat flags</div></div>
-                <div><div class="hero-proof-val mono">${cet ? '2020–26' : ssc ? '2020–26' : '2015–26'}</div><div class="hero-proof-lbl">${cet ? 'All shifts' : 'Official papers'}</div></div>
+                <div><div class="hero-proof-val mono">${neet ? 'NEET/AIPMT' : cet ? '2020–26' : ssc ? '2020–26' : '2015–26'}</div><div class="hero-proof-lbl">${cet ? 'All shifts' : neet ? 'All years' : 'Official papers'}</div></div>
               </div>
             </div>
 
@@ -1274,7 +1309,7 @@
                   </div>
                   <div>
                     <div class="bento-big mono">${repeatPct}%</div>
-                    <div class="bento-sub">${totalQs.toLocaleString()} archived ${cet ? 'MHT CET' : 'MSBSHSE'} PYQs</div>
+                    <div class="bento-sub">${totalQs.toLocaleString()} archived ${neet ? 'NEET' : cet ? 'MHT CET' : 'MSBSHSE'} PYQs</div>
                   </div>
                   <div class="bento-bars">
                     ${boardStreams.map((st) => {
@@ -1326,7 +1361,7 @@
         <section class="subjects-section" id="subjectsDirectory">
           ${resumeHtml}
           ${boardTabs}
-          ${cet ? cetGroups : ssc ? sscGroups : hscGroups}
+          ${neet ? neetGroups : cet ? cetGroups : ssc ? sscGroups : hscGroups}
         </section>
       </div>
     `;
@@ -1538,9 +1573,10 @@
   function renderQuestionCard(q, idx, totalInList, isMock, opts) {
     const isTextbook = !!(opts && opts.textbook);
     const cet = isCetStream(routeStream);
-    const keyLabel = isTextbook ? 'textbook key' : cet ? 'answer key' : 'official key';
-    const solLabel = isTextbook ? 'Textbook Solution' : cet ? 'Solution' : 'Board Solution';
-    const keyWord = isTextbook ? 'Textbook' : cet ? 'Answer' : 'Official';
+    const neet = isNeetStream(routeStream);
+    const keyLabel = isTextbook ? 'textbook key' : neet ? 'NEET answer key' : cet ? 'answer key' : 'official key';
+    const solLabel = isTextbook ? 'Textbook Solution' : neet ? 'NEET Solution' : cet ? 'Solution' : 'Board Solution';
+    const keyWord = isTextbook ? 'Textbook' : neet ? 'NEET' : cet ? 'Answer' : 'Official';
     // Sharded HTML not loaded yet: show placeholders and fetch it (the view redraws when it lands).
     const htmlPending = questionNeedsHtml(q);
     if (htmlPending) requestQuestionHtml(q);
