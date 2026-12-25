@@ -324,9 +324,8 @@
   let homeBoard = (() => { try { const b = localStorage.getItem(HOME_BOARD_KEY); return HOME_BOARDS.includes(b) ? b : 'hsc'; } catch (e) { return 'hsc'; } })();
   let heroDemoAnswer = null;
 
-  // Cloud Sync UI state
-  let syncModeTab = 'signin';
-  let syncStatus = { mode: 'guest', label: 'Guest · Local Only', email: null, lastSyncedAt: null, error: null, configured: false };
+  // Account / sync UI state (filled in by assets/sync.js)
+  let syncStatus = { mode: 'guest', label: 'Not signed in', email: null, lastSyncedAt: null, error: null, configured: false };
 
   const filters = {
     search: '',
@@ -421,13 +420,24 @@
     }
   }
 
-  // Expose Cloud Sync hooks for assets/sync.js
+  // Paper / DPP generators: only institute owners, admins and teachers (decided by Examnix).
+  function canGen() {
+    return !!(window.BoardDeckSync && window.BoardDeckSync.canGenerate && window.BoardDeckSync.canGenerate());
+  }
+
+  // Expose account-sync hooks for assets/sync.js
   window.__getBoardDeckState = () => state;
+  window.__resetBoardDeckState = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    state = loadState();
+    applyTheme(state.theme);
+  };
   window.__applyMergedCloudState = (merged) => {
     state = { ...loadState(), ...merged };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     applyTheme(state.theme);
-    render();
+    // Sync runs before the manifest loads at boot; boot renders once the data is ready.
+    if (MANIFEST) render();
   };
 
   function applyTheme(t) {
@@ -699,6 +709,7 @@
   }
   // Views that need PYQs fall back to the textbook view on textbook-only streams.
   function resolveView(streamId, v) {
+    if ((v === 'paper' || v === 'dpp') && !canGen()) v = 'overview';
     if (isTextbookOnly(streamId) && (v === 'overview' || v === 'chapter' || v === 'mock')) return 'textbook';
     return v;
   }
@@ -812,7 +823,7 @@
       const pList = getActivePaperList(currentMockSubj);
       currentMockYear = pList[0]?.year || '';
       view = resolveView(streamId, targetView || 'overview');
-      if (view === 'textbook' && !streamHasTextbook(streamId)) view = isTextbookOnly(streamId) ? 'paper' : 'overview';
+      if (view === 'textbook' && !streamHasTextbook(streamId)) view = isTextbookOnly(streamId) ? (canGen() ? 'paper' : 'review') : 'overview';
       state.lastActive = { stream: streamId, view, subj: currentSubj, ch: currentChapter };
       saveState({ skipCloud: true });
       syncHash();
@@ -974,13 +985,13 @@
         <span class="nav-title">${ICONS.mock} Mock Papers</span>
         <span class="nav-count">${ACTIVE_STREAM.papersCount}</span>
       </button>`}
-      <button class="nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">
+      ${canGen() ? `<button class="nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">
         <span class="nav-title">${ICONS.download} Paper Generator</span>
         <span class="nav-count">New</span>
-      </button>${textbookNav}
-      <button class="nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">
+      </button>` : ''}${textbookNav}
+      ${canGen() ? `<button class="nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">
         <span class="nav-title">${ICONS.mock} DPP Generator</span>
-      </button>
+      </button>` : ''}
       <button class="nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">
         <span class="nav-title">${ICONS.review} Review Queue</span>
         <span class="nav-count">${reviewCount}</span>
@@ -993,8 +1004,8 @@
 
       <div class="sidebar-footer">
         <button class="btn sm" onclick="openSyncModal()" style="width:100%;justify-content:space-between;">
-          <span style="display:inline-flex;align-items:center;gap:6px;">${ICONS.cloud} Cloud Sync</span>
-          <span class="mono" style="font-size:11px;color:var(--muted);">${syncStatus.mode === 'connected' ? 'On' : 'Guest'}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">${ICONS.cloud} Account</span>
+          <span class="mono" style="font-size:11px;color:var(--muted);">${syncStatus.mode === 'connected' ? 'Synced' : escapeHtml(syncStatus.label || '')}</span>
         </button>
         <div class="sidebar-row">
           <div class="theme-seg">
@@ -1065,7 +1076,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn sm" onclick="openStream('${st.id}','mock')">Mock (${st.papersCount})</button>
               <button class="btn sm" onclick="openStream('${st.id}','chapter')">Drill</button>
-              ${st.group === 'neet' ? `<button class="btn sm" onclick="openStream('${st.id}','paper')">Paper</button><button class="btn sm" onclick="openStream('${st.id}','dpp')">DPP</button>` : ''}
+              ${st.group === 'neet' && canGen() ? `<button class="btn sm" onclick="openStream('${st.id}','paper')">Paper</button><button class="btn sm" onclick="openStream('${st.id}','dpp')">DPP</button>` : ''}
             </div>
           </div>
         </div>
@@ -1101,7 +1112,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${pyq ? `<button class="btn sm" onclick="openStream('${st.id}','mock')">Mock (${st.papersCount})</button>` : ''}
               <button class="btn sm" onclick="openStream('${st.id}','textbook')">Textbook</button>
-              <button class="btn sm" onclick="openStream('${st.id}','paper')">Paper</button>
+              ${canGen() ? `<button class="btn sm" onclick="openStream('${st.id}','paper')">Paper</button>` : ''}
             </div>
           </div>
         </div>
@@ -1278,7 +1289,7 @@
               <div class="hero-cta-row" data-enter="4">
                 <button class="btn primary" onclick="document.getElementById('subjectsDirectory')?.scrollIntoView({behavior:'smooth'})">Explore Subjects ${ICONS.arrow}</button>
                 <button class="btn" onclick="setHomeBoard('${ssc || cet || neet ? 'hsc' : 'ssc'}', true)">${ssc || cet || neet ? 'HSC Class 12' : 'SSC Class 10'}</button>
-                <button class="btn" onclick="openSyncModal()">${ICONS.cloud} ${syncStatus.user ? 'Cloud Synced' : 'Sign In & Sync'}</button>
+                <button class="btn" onclick="openSyncModal()">${ICONS.cloud} Account &amp; Sync</button>
               </div>
               <div class="hero-proof" data-enter="5">
                 <div><div class="hero-proof-val mono">${totalQs.toLocaleString()}</div><div class="hero-proof-lbl">${neet ? 'NEET questions' : cet ? 'CET questions' : 'Board questions'}</div></div>
@@ -1520,7 +1531,7 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             ${quickBtns}
             <button class="btn" onclick="navTo('mock')">Mock Paper</button>
-            ${cet ? `<button class="btn" onclick="navTo('paper')">${ICONS.download} Generate Paper</button>` : ''}
+            ${cet && canGen() ? `<button class="btn" onclick="navTo('paper')">${ICONS.download} Generate Paper</button>` : ''}
           </div>
         </div>
 
@@ -1557,10 +1568,10 @@
         <div class="panel" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
           <div>
             <strong>Cloud Sync &amp; Local Export</strong>
-            <div style="font-size:13px;color:var(--muted);">Sign in with Supabase Cloud Sync across devices or save a JSON backup file.</div>
+            <div style="font-size:13px;color:var(--muted);">Progress syncs to your Examnix account across devices. You can also save a JSON backup file.</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn sm accent" onclick="openSyncModal()">${ICONS.cloud} Cloud Sync</button>
+            <button class="btn sm accent" onclick="openSyncModal()">${ICONS.cloud} Account</button>
             <button class="btn sm" onclick="exportProgress()">${ICONS.download} Export JSON</button>
             <label class="btn sm" style="cursor:pointer;">${ICONS.upload} Import JSON<input type="file" accept=".json" onchange="importProgress(event)" style="display:none;"></label>
             <button class="btn sm" onclick="resetAllProgress()" style="color:var(--neg);">${confirmResetArmed ? 'Click again to wipe' : 'Reset Data'}</button>
@@ -1976,7 +1987,7 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;">
-            ${isTextbookOnly(routeStream) ? `<button class="btn sm" onclick="navTo('paper')">Make Question Paper</button>` : `<button class="btn sm" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(ch.id)}')">Chapter PYQs</button>`}
+            ${isTextbookOnly(routeStream) ? (canGen() ? `<button class="btn sm" onclick="navTo('paper')">Make Question Paper</button>` : '') : `<button class="btn sm" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(ch.id)}')">Chapter PYQs</button>`}
             <button class="btn sm" onclick="resetTextbookReveal('${escapeHtml(ch.id)}')">Hide All Answers</button>
           </div>
         </div>
@@ -2046,8 +2057,8 @@
       nav.innerHTML = `
         <button type="button" class="app-nav-item ${view === 'textbook' ? 'active' : ''}" onclick="navTo('textbook')">Textbook</button>
         <button type="button" class="app-nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">Review</button>
-        <button type="button" class="app-nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">Paper</button>
-        <button type="button" class="app-nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">DPP</button>
+        ${canGen() ? `<button type="button" class="app-nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">Paper</button>
+        <button type="button" class="app-nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">DPP</button>` : ''}
         <button type="button" class="app-nav-item" onclick="toggleDrawer()">Chapters</button>
       `;
       return;
@@ -2057,8 +2068,8 @@
       <button type="button" class="app-nav-item ${view === 'chapter' ? 'active' : ''}" onclick="navTo('chapter','${escapeHtml(currentSubj)}','${escapeHtml(currentChapter)}')">Drill</button>
       <button type="button" class="app-nav-item ${view === 'mock' ? 'active' : ''}" onclick="navTo('mock')">Mock</button>
       <button type="button" class="app-nav-item ${view === 'review' ? 'active' : ''}" onclick="navTo('review')">Review</button>
-      <button type="button" class="app-nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">Paper</button>
-      <button type="button" class="app-nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">DPP</button>
+      ${canGen() ? `<button type="button" class="app-nav-item ${view === 'paper' ? 'active' : ''}" onclick="navTo('paper')">Paper</button>
+      <button type="button" class="app-nav-item ${view === 'dpp' ? 'active' : ''}" onclick="navTo('dpp')">DPP</button>` : ''}
       <button type="button" class="app-nav-item" onclick="toggleDrawer()">Chapters</button>
     `;
   }
@@ -2092,6 +2103,11 @@
   // Paper and DPP generators share the paper/export engine in assets/paper.js.
   function renderPaperGen(mode) {
     const m = document.getElementById('main');
+    if (!canGen()) {
+      m.innerHTML = '<div class="panel" style="margin-top:24px;color:var(--muted);">The paper generator is available to institute staff and teachers only.</div>';
+      return;
+    }
+    if (window.BoardDeckSync && window.BoardDeckSync.loadGenerator) window.BoardDeckSync.loadGenerator().catch(() => {});
     if (window.PaperGen) {
       if (mode === 'dpp') window.PaperGen.renderDpp(m);
       else window.PaperGen.render(m);
@@ -2377,12 +2393,11 @@
     showToast('All local progress cleared.', 'ok');
   };
 
-  // Cloud Sync Modal
+  // Account panel: Boarddeck signs in through Examnix only (institute staff, teachers, access-code students).
+  const ROLE_LABELS = { OWNER: 'Institute owner', ADMIN: 'Institute admin', CONDUCTOR: 'Teacher', VIEWER: 'Institute viewer', STUDENT: 'Student' };
+
   window.openSyncModal = function () {
     document.getElementById('syncModalBackdrop').classList.add('open');
-    if (window.BoardDeckSync && window.BoardDeckSync.refreshProviders) {
-      window.BoardDeckSync.refreshProviders();
-    }
     renderSyncModal();
   };
 
@@ -2392,170 +2407,74 @@
 
   function renderSyncModal() {
     const body = document.getElementById('syncModalBody');
+    const title = document.getElementById('syncModalTitle');
+    if (title) title.textContent = 'Your Examnix account';
     const st = window.BoardDeckSync ? window.BoardDeckSync.getStatus() : syncStatus;
-
-    if (st.user) {
+    const acc = st.access;
+    if (!acc) {
+      const urls = window.BoardDeckSync ? window.BoardDeckSync.signInUrls() : { staff: '/platform/sign-in', student: '/student/portal' };
       body.innerHTML = `
-        <div class="panel" style="margin-bottom:14px;padding:14px 16px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <div>
-              <div style="font-size:12px;color:var(--muted);">Signed in account</div>
-              <div style="font-weight:600;">${escapeHtml(st.user.email)}</div>
-            </div>
-            <span class="tag" style="background:var(--pos-soft);color:var(--pos);border-color:var(--pos);">${escapeHtml(st.label)}</span>
-          </div>
-          ${st.lastSyncedAt ? `<div style="font-size:12px;color:var(--muted);margin-top:8px;">Last synced at ${escapeHtml(st.lastSyncedAt)}</div>` : ''}
-          ${st.error ? `<div style="font-size:12px;color:var(--neg);margin-top:8px;">${escapeHtml(st.error)}</div>` : ''}
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;">
-          <button class="btn primary" onclick="handleSyncNow()">Sync Now</button>
-          <button class="btn" onclick="handleSignOut()" style="color:var(--neg);">Sign Out</button>
-        </div>
-      `;
+        <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-2);">Sign in to Examnix to use Boarddeck.</p>
+        <div style="display:grid;gap:8px;">
+          <a class="btn primary" href="${escapeHtml(urls.staff)}">Institute / Teacher sign in</a>
+          <a class="btn" href="${escapeHtml(urls.student)}">Student access code</a>
+        </div>`;
       return;
     }
-
-    const googleReady = !(st.providers && st.providers.google === false);
-    const emailReady = !(st.providers && st.providers.email === false);
-
-    const googleBlock = `
-      <button type="button" class="oauth-btn ${googleReady ? '' : 'is-disabled'}" style="height:44px;" onclick="handleGoogleSignIn()">
-        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-        </svg>
-        <span>${googleReady ? 'Continue with Google' : 'Google Sign-In unavailable yet'}</span>
-      </button>
-    `;
-
-    const emailBlock = emailReady ? `
-      <div class="auth-divider"><span>or with email</span></div>
-      <div class="seg-tabs" style="margin-bottom:14px;" role="tablist">
-        <div class="seg-ind"></div>
-        <button class="seg-tab" role="tab" aria-selected="${syncModeTab === 'signin'}" onclick="syncModeTab='signin';renderSyncModal();">Sign In</button>
-        <button class="seg-tab" role="tab" aria-selected="${syncModeTab === 'signup'}" onclick="syncModeTab='signup';renderSyncModal();">Create Account</button>
-        <button class="seg-tab" role="tab" aria-selected="${syncModeTab === 'magic'}" onclick="syncModeTab='magic';renderSyncModal();">Magic Link</button>
-      </div>
-      <div class="field-group">
-        <label for="syncEmail">Email address</label>
-        <input id="syncEmail" type="email" placeholder="you@example.com" onkeydown="if(event.key==='Enter')handleAuthSubmit()" />
-      </div>
-      ${syncModeTab !== 'magic' ? `
-      <div class="field-group">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <label for="syncPass">Password</label>
-          ${syncModeTab === 'signin' ? `<button type="button" onclick="handleResetPassword()" style="background:none;border:none;color:var(--action);font-size:12px;cursor:pointer;padding:0;">Forgot password?</button>` : ''}
-        </div>
-        <input id="syncPass" type="password" placeholder="Minimum 6 characters" onkeydown="if(event.key==='Enter')handleAuthSubmit()" />
-      </div>` : ''}
-      <div id="syncInfoMsg" style="font-size:12.5px;color:var(--pos);margin-bottom:10px;display:none;"></div>
-      <div id="syncErrMsg" style="font-size:12.5px;color:var(--neg);margin-bottom:10px;display:none;"></div>
-      <button class="btn primary" style="width:100%;height:42px;" onclick="handleAuthSubmit()">
-        ${syncModeTab === 'signin' ? 'Sign In' : syncModeTab === 'signup' ? 'Create Account' : 'Send Magic Link'}
-      </button>
-    ` : `
-      <div id="syncErrMsg" style="font-size:12.5px;color:var(--neg);margin-top:10px;display:none;"></div>
-      <div style="font-size:12px;color:var(--muted);margin-top:12px;text-align:center;">
-        Your existing browser progress merges automatically when you sign in.
-      </div>
-    `;
-
+    const okTag = st.mode === 'error'
+      ? `<span class="tag" style="color:var(--neg);border-color:var(--neg);">${escapeHtml(st.label)}</span>`
+      : `<span class="tag" style="background:var(--pos-soft);color:var(--pos);border-color:var(--pos);">${escapeHtml(st.label)}</span>`;
     body.innerHTML = `
-      <p style="margin:0 0 16px;font-size:13.5px;color:var(--ink-2);line-height:1.5;">
-        Keep your solved papers, confidence flags, exam timers, and notes synced across desktop and phone.
-      </p>
-      ${googleBlock}
-      ${emailBlock}
+      <div class="panel" style="margin-bottom:14px;padding:14px 16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div>
+            <div style="font-weight:600;">${escapeHtml(acc.name)}</div>
+            <div style="font-size:12.5px;color:var(--muted);">${escapeHtml(ROLE_LABELS[acc.role] || acc.role)} · ${escapeHtml(acc.institute && acc.institute.name || '')}</div>
+          </div>
+          ${okTag}
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-top:8px;">${acc.canGenerate ? 'Paper and DPP generators are enabled for your role.' : 'Paper and DPP generators are available to institute staff and teachers.'}</div>
+        ${st.lastSyncedAt ? `<div style="font-size:12px;color:var(--muted);margin-top:4px;">Progress last synced at ${escapeHtml(st.lastSyncedAt)}</div>` : ''}
+        ${st.error ? `<div style="font-size:12px;color:var(--neg);margin-top:8px;">${escapeHtml(st.error)}</div>` : ''}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;">
+        <button class="btn primary" onclick="handleSyncNow()">Sync Now</button>
+        <a class="btn" href="${acc.kind === 'student' ? '/student/portal' : (acc.role === 'CONDUCTOR' ? '/teacher' : '/institute')}">Back to Examnix</a>
+        <button class="btn" onclick="handleSignOut()" style="color:var(--neg);">Sign Out</button>
+      </div>
     `;
-    setTimeout(updateTabIndicators, 15);
   }
   window.renderSyncModal = renderSyncModal;
 
-  window.handleGoogleSignIn = async function () {
-    const errBox = document.getElementById('syncErrMsg');
-    if (errBox) errBox.style.display = 'none';
-    try {
-      await window.BoardDeckSync.signInGoogle();
-    } catch (e) {
-      if (errBox) {
-        errBox.textContent = e.message || String(e);
-        errBox.style.display = 'block';
-      }
-    }
-  };
-
-  window.handleAuthSubmit = async function () {
-    const email = document.getElementById('syncEmail')?.value || '';
-    const pass = document.getElementById('syncPass')?.value || '';
-    const errBox = document.getElementById('syncErrMsg');
-    const infoBox = document.getElementById('syncInfoMsg');
-    if (errBox) errBox.style.display = 'none';
-    if (infoBox) infoBox.style.display = 'none';
-    try {
-      if (syncModeTab === 'signin') {
-        await window.BoardDeckSync.signInPassword(email, pass);
-        showToast('Signed in & progress synced.', 'ok');
-      } else if (syncModeTab === 'signup') {
-        const res = await window.BoardDeckSync.signUpPassword(email, pass);
-        if (res && res.needsConfirmation) {
-          if (infoBox) {
-            infoBox.textContent = 'Account created. Check your inbox to verify your email before signing in.';
-            infoBox.style.display = 'block';
-          }
-          showToast('Confirmation email sent.', 'ok');
-          return;
-        }
-        showToast('Account created & synced.', 'ok');
-      } else {
-        await window.BoardDeckSync.sendMagicLink(email);
-        if (infoBox) {
-          infoBox.textContent = 'Magic sign-in link sent to your inbox.';
-          infoBox.style.display = 'block';
-        }
-        showToast('Magic link sent to your email.', 'ok');
-        return;
-      }
-      renderSyncModal();
-    } catch (e) {
-      if (errBox) {
-        errBox.textContent = e.message || String(e);
-        errBox.style.display = 'block';
-      }
-    }
-  };
-
-  window.handleResetPassword = async function () {
-    const email = (document.getElementById('syncEmail')?.value || '').trim();
-    const errBox = document.getElementById('syncErrMsg');
-    const infoBox = document.getElementById('syncInfoMsg');
-    if (errBox) errBox.style.display = 'none';
-    if (infoBox) infoBox.style.display = 'none';
-    if (!email) {
-      if (errBox) { errBox.textContent = 'Enter your email address first.'; errBox.style.display = 'block'; }
-      return;
-    }
-    try {
-      await window.BoardDeckSync.resetPassword(email);
-      if (infoBox) { infoBox.textContent = 'Password reset link sent to ' + email; infoBox.style.display = 'block'; }
-      showToast('Password reset email sent.', 'ok');
-    } catch (e) {
-      if (errBox) { errBox.textContent = e.message || String(e); errBox.style.display = 'block'; }
-    }
-  };
-
   window.handleSyncNow = async function () {
     await window.BoardDeckSync.pullAndMerge();
-    showToast('Cloud progress synced.', 'ok');
+    showToast('Progress synced to your Examnix account.', 'ok');
     renderSyncModal();
   };
 
   window.handleSignOut = async function () {
     await window.BoardDeckSync.signOut();
-    showToast('Signed out of cloud sync.', 'ok');
-    renderSyncModal();
   };
+
+  // Shown instead of the app when nobody is signed in to Examnix.
+  function renderSignInGate(result) {
+    document.getElementById('shell')?.classList.add('is-home');
+    const urls = window.BoardDeckSync ? window.BoardDeckSync.signInUrls() : { staff: '/platform/sign-in', student: '/student/portal' };
+    const signedOut = !result || result.status === 401;
+    document.getElementById('main').innerHTML = `
+      <div class="panel" style="max-width:520px;margin:12vh auto 0;padding:28px;text-align:center;">
+        <div class="boot-pill" style="justify-content:center;margin-bottom:14px;"><span class="brand-dot"></span><span>Examnix-Boarddeck</span></div>
+        <h2 style="margin:0 0 8px;">${signedOut ? 'Sign in with Examnix' : 'Could not reach Examnix'}</h2>
+        <p style="color:var(--muted);font-size:14px;line-height:1.55;margin:0 0 20px;">${signedOut
+          ? 'Boarddeck is available to institute staff, teachers, and students with an access code from their institute.'
+          : escapeHtml((result && result.error) || 'Please try again.')}</p>
+        <div style="display:grid;gap:10px;">
+          <a class="btn primary" href="${escapeHtml(urls.staff)}" style="justify-content:center;height:44px;">Institute / Teacher sign in</a>
+          <a class="btn" href="${escapeHtml(urls.student)}" style="justify-content:center;height:44px;">Student access code</a>
+          ${signedOut ? '' : '<button class="btn" onclick="location.reload()" style="justify-content:center;">Try again</button>'}
+        </div>
+      </div>`;
+  }
 
   // Command Palette Modal (Ctrl+K)
   window.openCmdModal = function () {
@@ -2583,7 +2502,7 @@
       });
     }
     if (ACTIVE_STREAM) {
-      items.push({
+      if (canGen()) items.push({
         label: 'Paper Generator',
         sub: `${ACTIVE_STREAM.name} · Create & download a question paper`,
         action: () => { closeCmdModal(); navTo('paper'); }
@@ -2815,15 +2734,8 @@
     } catch (_) {}
     setTimeout(preloadMascotPoses, 700);
     applyTheme(state.theme);
-    try {
-      const qs = new URLSearchParams(window.location.search);
-      const hs = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
-      const authErr = qs.get('error_description') || hs.get('error_description');
-      if (authErr) {
-        setTimeout(() => showToast(authErr, 'err'), 250);
-        window.history.replaceState({}, document.title, window.location.pathname + '#home');
-      }
-    } catch (_) {}
+    // Boarddeck needs an Examnix sign-in (staff email login or student access code).
+    let session = { ok: false, status: 0, error: 'Account service did not load.' };
     if (window.BoardDeckSync) {
       window.BoardDeckSync.onChange(st => {
         syncStatus = st;
@@ -2832,7 +2744,11 @@
           renderSyncModal();
         }
       });
-      window.BoardDeckSync.init().catch(() => {});
+      try { session = await window.BoardDeckSync.init(); } catch (err) { session = { ok: false, status: 0, error: String(err && err.message || err) }; }
+    }
+    if (!session.ok) {
+      renderSignInGate(session);
+      return;
     }
 
     try {

@@ -34,12 +34,12 @@ Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered P
 - **Textbook back-exercise solutions:** A separate *Textbook Solutions* tab per subject (Physics, Chemistry, Biology, Maths) shows chapter-wise Balbharati exercise questions grouped by exercise, with MCQ checking, hidden solutions, mastery, notes and review queue support. It never mixes into PYQ counts, papers or mock exams.
 - **Timed mock exams:** Sorts each past paper in original paper order with a 3-hour countdown and separate mock state.
 - **Keyboard navigation:** `J` / `K` move across cards, `1–4` answer MCQs, `R` toggles answers, `M` marks mastered, `F` queues review, and `Ctrl+K` opens quick chapter jump.
-- **Cloud Sync + Offline Guest mode:** Persists locally in `localStorage` out of the box and syncs across devices via Google Sign-In (Supabase Auth + Postgres Row Level Security).
+- **Examnix sign-in + synced progress:** Boarddeck runs inside Examnix at `/boarddeck` and uses the Examnix login only. Progress is kept in `localStorage` and merged with the signed-in person's Examnix account.
 
 ## Design Decisions
 
 - **Static shell + lazy-loaded JSON per subject:** Instead of bundling all 2,866 questions (~5 MB) upfront or paying for a backend API, `data/manifest.json` (~40 KB) boots the landing screen immediately and fetches `data/<stream>.json` only when a student opens that subject.
-- **Offline-first `localStorage` with timestamped merge sync:** Studying on a bus or in a classroom shouldn't require a login or internet connection. Every attempt writes to `localStorage` immediately; when signed in via Supabase, client and cloud states merge by per-question/per-subject timestamps instead of blindly overwriting.
+- **Offline-first `localStorage` with timestamped merge sync:** Studying on a bus or in a classroom shouldn't require a login or internet connection. Every attempt writes to `localStorage` immediately; the client and the Examnix account copy merge by per-question/per-subject timestamps instead of blindly overwriting.
 - **Desktop-only WebGL header refractor (`liquidGL.js`):** The liquid glass header effect loads lazily only on desktop viewports so mobile devices incur zero WebGL/shader overhead.
 - **MathJax 3 formula & code isolation:** Configured with `input/tex`, `input/asciimath`, and `mhchem` while explicitly skipping `<pre>` and `<code>` tags so C++, HTML, and 8085 Assembly snippets render untouched alongside integrals and chemical equations.
 
@@ -64,7 +64,7 @@ Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered P
 
 - [ ] Add global cross-subject search in `Ctrl+K`
 - [ ] Bundle critical circuit/optics diagrams locally to remove external image dependencies
-- [ ] Add automated two-account Supabase RLS integration check & mobile Lighthouse budget
+- [ ] Add a mobile Lighthouse budget
 
 ## Running Locally & Validation
 
@@ -74,7 +74,7 @@ Because `data/*.json` files load over `fetch()`, run a local static server from 
 python -m http.server 8000
 ```
 
-Then visit `http://localhost:8000/`.
+Then open it through Examnix at `http://localhost:5173/boarddeck` (Examnix's `pnpm dev` starts this server for you). Opened directly on port 8000 it can't reach the Examnix sign-in API and shows the sign-in screen.
 
 To validate all 2,866 questions across `data/*.json` (required fields, duplicate UIDs, chapter/section references, MCQ indices) and check JS syntax:
 
@@ -110,12 +110,23 @@ python scripts/scrape-neet.py
 
 Question pages and PDFs are cached in `.cache/examside/`. The NEET question HTML is sharded under `data/neet/` and lazy-loaded separately from `data/neet.json`; existing stream data and routes are left unchanged. PDF answer keys are mapped only when numbering aligns with the source question list; uncertain keys stay unscored rather than being guessed.
 
-## Cloud Sync & Vercel Setup (Deployment Note)
+## Examnix Sign-in, Roles & Deployment
 
-1. In Supabase, open **SQL Editor** and run [`supabase_schema.sql`](supabase_schema.sql) to create the `boarddeck_profiles` table and Row Level Security policies.
-2. In Supabase -> **Authentication -> URL Configuration**, add `https://boardeck.vercel.app/**` to **Redirect URLs** and set **Site URL** to `https://boardeck.vercel.app`.
-3. Link Supabase to Vercel via **Supabase -> Settings -> Integrations -> Vercel -> Add new project connection** (or set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel Environment Variables). During build, [`scripts/inject-env.mjs`](scripts/inject-env.mjs) writes those public config values into `assets/supa-env.js` automatically.
-4. Enable **Web Analytics** in the Vercel dashboard (`/_vercel/insights/script.js` is already wired in [`index.html`](index.html)).
+Boarddeck is part of [Examnix](https://github.com/priyanshu05-loop/Examnix) and has no login of its own.
+
+| Who | Signs in with | Can use |
+| --- | --- | --- |
+| Institute owner / admin | Examnix email code (`examnix_session`) | Everything, including the Paper and DPP generators |
+| Teacher (`CONDUCTOR`) | Examnix email code (`examnix_session`) | Everything, including the Paper and DPP generators |
+| Institute viewer | Examnix email code (`examnix_session`) | Everything except the generators |
+| Student | Access code issued by their institute (`examnix_student`) | Everything except the generators |
+
+People who are not signed in see a sign-in screen that links to the Examnix staff sign-in or the student access-code page; both return to `/boarddeck` afterwards.
+
+- `assets/sync.js` asks Examnix `GET /api/platform/boarddeck/access` who is signed in, and syncs progress through `GET|PUT /api/platform/boarddeck/progress`.
+- The generator engine (`paper.js`) lives in the Examnix repo at `server/boarddeck/paper.js` and is served only to staff and teachers through `/api/platform/boarddeck/paper.js`; it is not part of this site.
+- Deploy this folder as its own static Vercel project (no build step). Examnix rewrites `/boarddeck/*` to that deployment, so Boarddeck and the Examnix API share one origin and its cookies.
+- Local development: run `pnpm dev` in the Examnix folder; it serves this folder on port 8000 and proxies it at `http://localhost:5173/boarddeck`.
 
 ## Repository Structure
 
@@ -127,18 +138,15 @@ Question pages and PDFs are cached in `.cache/examside/`. The NEET question HTML
 │   ├── app.js             # Client state, lazy JSON loader, filters, mock engine, sync hooks
 │   ├── liquidGL.js        # Lazy-loaded desktop-only WebGL header refractor (0 mobile overhead)
 │   ├── styles.css         # Dark/light theme tokens, Acid-Lime accents, mobile bottom nav
-│   ├── supa-env.js        # Public Supabase endpoint stub (updated on Vercel build)
-│   └── sync.js            # Supabase Auth, timestamped merge, debounced cloud push
+│   └── sync.js            # Examnix session, generator gate, timestamped merge & account sync
 ├── data/
 │   ├── manifest.json      # Lightweight index across HSC, SSC, CET and NEET streams
 │   ├── *-textbook.json    # Textbook back-exercise solutions (lazy-loaded, separate from PYQs)
 │   └── *.json             # Isolated subject datasets, including the NEET archive
 ├── scripts/
-│   ├── inject-env.mjs     # Vercel build script writing public env vars to assets/supa-env.js
 │   ├── scrape-neet.py     # ExamSIDE NEET/AIPMT importer -> data/neet.json and HTML shards
 │   ├── scrape-textbook.py # Shaalaa textbook-solutions scraper -> data/<stream>-textbook.json
 │   └── validate-data.mjs  # Schema, duplicate-ID & reference validator for data/*.json
-├── index.html             # Application shell, MathJax 3 config & Vercel Analytics
-├── supabase_schema.sql    # Postgres schema, RLS policies & updated_at trigger
-└── vercel.json            # Static routing, clean URLs & build hook
+├── index.html             # Application shell & MathJax 3 config
+└── vercel.json            # Static routing & clean URLs
 ```

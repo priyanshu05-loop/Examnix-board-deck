@@ -1,56 +1,48 @@
-// Examnix-Boarddeck Cloud Sync Layer (Supabase Auth + Postgres JSONB + Local Fallback)
+// Examnix-Boarddeck account + progress sync layer.
+// Boarddeck runs inside Examnix at /boarddeck and signs in with Examnix only:
+//   · institute staff / teachers → Examnix email sign-in (examnix_session cookie)
+//   · students → institute-issued access code (examnix_student cookie)
+// Progress lives in localStorage and is merged with the Examnix database per account.
+// The Paper / DPP generator script is served by Examnix only to owners, admins and teachers.
 (function () {
-  const CFG_KEY = 'boarddeck_supabase_cfg';
+  const ACCOUNT_KEY = 'boarddeck_account_v1';
+  const api = (path) => '/api/platform?__platformPath=' + encodeURIComponent(path);
 
-  function getEnvDefaults() {
-    const c = window.BOARDDECK_CONFIG || {};
-    return { url: (c.supabaseUrl || '').trim(), anonKey: (c.supabaseAnonKey || '').trim() };
-  }
-
-  function getStoredConfig() {
-    try {
-      const env = getEnvDefaults();
-      if (env.url && env.anonKey) {
-        return { url: env.url, anonKey: env.anonKey, source: 'env' };
-      }
-      const raw = localStorage.getItem(CFG_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.url && parsed.anonKey) {
-          return { url: parsed.url.trim(), anonKey: parsed.anonKey.trim(), source: 'local' };
-        }
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  let client = null;
-  let sessionUser = null;
-  let authProviders = { google: null, email: true };
-  let syncStatus = { mode: 'guest', label: 'Guest · Local Only', email: null, lastSyncedAt: null, error: null };
+  let access = null;
+  let syncStatus = { mode: 'guest', label: 'Not signed in', email: null, lastSyncedAt: null, error: null };
   let pushTimer = null;
   let pulling = false;
+  let generatorPromise = null;
   const listeners = new Set();
-
-  async function refreshAuthSettings(cfg) {
-    try {
-      const r = await fetch(`${cfg.url}/auth/v1/settings`, {
-        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${cfg.anonKey}` }
-      });
-      if (r.ok) {
-        const j = await r.json();
-        authProviders = {
-          google: !!(j && j.external && j.external.google),
-          email: j && j.external ? j.external.email !== false : true
-        };
-        emit();
-      }
-    } catch (_) {}
-  }
 
   function emit() {
     const snap = window.BoardDeckSync.getStatus();
     listeners.forEach(fn => { try { fn(snap); } catch (e) {} });
+  }
+
+  function nowLabel() {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function setStatus(patch) {
+    syncStatus = { ...syncStatus, ...patch };
+    emit();
+  }
+
+  async function request(path, init) {
+    const resp = await fetch(api(path), {
+      credentials: 'same-origin',
+      ...(init || {}),
+      headers: { 'Content-Type': 'application/json', ...((init && init.headers) || {}) }
+    });
+    let body = null;
+    try { body = await resp.json(); } catch (_) {}
+    if (!resp.ok) {
+      const err = new Error((body && body.error) || ('Request failed (' + resp.status + ').'));
+      err.status = resp.status;
+      throw err;
+    }
+    return body;
   }
 
   function mergeProgress(localState, cloudData) {
@@ -79,49 +71,26 @@
     };
   }
 
-  async function initClient() {
-    const cfg = getStoredConfig();
-    if (!cfg) {
-      client = null;
-      sessionUser = null;
-      syncStatus = { mode: 'guest', label: 'Guest · Local Only', email: null, lastSyncedAt: null, error: null };
-      emit();
-      return null;
-    }
-    try {
-      refreshAuthSettings(cfg);
-      if (!client) {
-        const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-        client = mod.createClient(cfg.url, cfg.anonKey, {
-          auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
-        });
-        client.auth.onAuthStateChange((ev, session) => {
-          sessionUser = session?.user || null;
-          if (sessionUser) {
-            syncStatus = { mode: 'connected', label: 'Synced', email: sessionUser.email, lastSyncedAt: syncStatus.lastSyncedAt, error: null };
-            emit();
-            if (ev === 'SIGNED_IN' || ev === 'INITIAL_SESSION') {
-              window.BoardDeckSync.pullAndMerge();
-            }
-          } else {
-            syncStatus = { mode: 'signed_out', label: 'Sign in to Sync', email: null, lastSyncedAt: null, error: null };
-            emit();
-          }
-        });
-      }
-      const { data } = await client.auth.getSession();
-      sessionUser = data?.session?.user || null;
-      if (sessionUser) {
-        syncStatus = { mode: 'connected', label: 'Synced', email: sessionUser.email, lastSyncedAt: syncStatus.lastSyncedAt, error: null };
-      } else {
-        syncStatus = { mode: 'signed_out', label: 'Sign in to Sync', email: null, lastSyncedAt: null, error: null };
-      }
-      emit();
-      return client;
-    } catch (err) {
-      syncStatus = { mode: 'error', label: 'Config Error', email: null, lastSyncedAt: null, error: String(err.message || err) };
-      emit();
-      return null;
+  // Loads assets for the generator from Examnix; the server refuses anyone who may not generate.
+  function loadGenerator() {
+    if (generatorPromise) return generatorPromise;
+    generatorPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = api('/boarddeck/paper.js');
+      s.onload = () => resolve(true);
+      s.onerror = () => { generatorPromise = null; reject(new Error('Paper generator could not be loaded.')); };
+      document.head.appendChild(s);
+    });
+    return generatorPromise;
+  }
+
+  async function pushState(payload, retried) {
+    const res = await request('/boarddeck/progress', { method: 'PUT', body: JSON.stringify({ data: payload }) });
+    if (res && res.stale && res.data && !retried && window.__getBoardDeckState) {
+      // Another device saved newer progress: merge it in, then save the merged result.
+      const merged = mergeProgress(window.__getBoardDeckState(), res.data);
+      if (window.__applyMergedCloudState) window.__applyMergedCloudState(merged);
+      await pushState(merged, true);
     }
   }
 
@@ -129,194 +98,97 @@
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
 
     getStatus() {
-      const stored = getStoredConfig();
-      const env = getEnvDefaults();
       return {
         ...syncStatus,
-        user: sessionUser,
-        providers: authProviders,
-        configured: !!stored,
-        config: stored || { url: env.url, anonKey: env.anonKey, source: 'none' }
+        user: access,
+        access,
+        configured: true
       };
     },
 
+    getAccess() { return access; },
+    canGenerate() { return !!(access && access.canGenerate); },
+    loadGenerator,
+
+    signInUrls() {
+      const next = encodeURIComponent('/boarddeck');
+      return {
+        staff: '/platform/sign-in?next=' + next,
+        student: '/student/portal?next=' + next
+      };
+    },
+
+    // Resolves { ok: true, access } or { ok: false, status, error }.
     async init() {
-      await initClient();
-      if (sessionUser) await this.pullAndMerge();
-    },
-
-    async refreshProviders() {
-      const cfg = getStoredConfig();
-      if (cfg) await refreshAuthSettings(cfg);
-    },
-
-    async saveConfig(url, anonKey) {
-      if (!url || !anonKey) {
-        localStorage.removeItem(CFG_KEY);
-      } else {
-        localStorage.setItem(CFG_KEY, JSON.stringify({ url: url.trim(), anonKey: anonKey.trim() }));
-      }
-      client = null;
-      await this.init();
-    },
-
-    async signInPassword(email, password) {
-      const c = await initClient();
-      if (!c) throw new Error('Account service is temporarily unavailable.');
-      const { data, error } = await c.auth.signInWithPassword({ email: email.trim(), password });
-      if (error) {
-        if (/email not confirmed/i.test(error.message || '')) {
-          throw new Error('Confirm your email from the verification link in your inbox, or use Magic Link.');
+      try {
+        const res = await request('/boarddeck/access');
+        access = (res && res.access) || null;
+        if (!access) {
+          setStatus({ mode: 'signed_out', label: 'Sign in required', email: null, error: null });
+          return { ok: false, status: 401, error: 'Sign in required.' };
         }
-        throw error;
+      } catch (err) {
+        access = null;
+        setStatus({
+          mode: err.status === 401 ? 'signed_out' : 'error',
+          label: err.status === 401 ? 'Sign in required' : 'Connection error',
+          email: null,
+          error: String(err.message || err)
+        });
+        return { ok: false, status: err.status || 0, error: String(err.message || err) };
       }
-      sessionUser = data.user;
+
+      // A different account on this browser: drop the previous person's cached progress.
+      try {
+        const prev = localStorage.getItem(ACCOUNT_KEY);
+        if (prev && prev !== access.accountId && window.__resetBoardDeckState) window.__resetBoardDeckState();
+        localStorage.setItem(ACCOUNT_KEY, access.accountId);
+      } catch (_) {}
+
+      setStatus({ mode: 'connected', label: 'Synced', email: access.name, error: null });
+      if (access.canGenerate) loadGenerator().catch(() => {});
       await this.pullAndMerge();
-      return data;
-    },
-
-    async signInGoogle() {
-      const c = await initClient();
-      if (!c) throw new Error('Account service is temporarily unavailable.');
-      if (authProviders.google === false) {
-        throw new Error('Google sign-in is not turned on yet. Use Email or Magic Link below.');
-      }
-      const redirectTo = window.location.origin + window.location.pathname;
-      const { data, error } = await c.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo,
-          queryParams: { prompt: 'select_account' }
-        }
-      });
-      if (error) throw error;
-      return data;
-    },
-
-    async signUpPassword(email, password) {
-      const c = await initClient();
-      if (!c) throw new Error('Account service is temporarily unavailable.');
-      const { data, error } = await c.auth.signUp({
-        email: email.trim(),
-        password,
-        options: { emailRedirectTo: window.location.origin + window.location.pathname }
-      });
-      if (error) throw error;
-      if (data.session && data.user) {
-        sessionUser = data.user;
-        await this.pullAndMerge();
-        return { ...data, needsConfirmation: false };
-      }
-      return { ...data, needsConfirmation: true };
-    },
-
-    async sendMagicLink(email) {
-      const c = await initClient();
-      if (!c) throw new Error('Account service is temporarily unavailable.');
-      const { error } = await c.auth.signInWithOtp({
-        email: email.trim(),
-        options: { emailRedirectTo: window.location.origin + window.location.pathname }
-      });
-      if (error) throw error;
-    },
-
-    async resetPassword(email) {
-      const c = await initClient();
-      if (!c) throw new Error('Account service is temporarily unavailable.');
-      const { error } = await c.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: window.location.origin + window.location.pathname
-      });
-      if (error) throw error;
-    },
-
-    async signOut() {
-      if (client) await client.auth.signOut();
-      sessionUser = null;
-      syncStatus = {
-        mode: getStoredConfig() ? 'signed_out' : 'guest',
-        label: getStoredConfig() ? 'Sign in to Sync' : 'Guest · Local Only',
-        email: null,
-        lastSyncedAt: null,
-        error: null
-      };
-      emit();
+      return { ok: true, access };
     },
 
     async pullAndMerge() {
-      if (!client || !sessionUser || !window.__getBoardDeckState || pulling) return;
+      if (!access || !window.__getBoardDeckState || pulling) return;
       pulling = true;
-      syncStatus = { ...syncStatus, mode: 'syncing', label: 'Syncing...', error: null };
-      emit();
+      setStatus({ mode: 'syncing', label: 'Syncing...', error: null });
       try {
-        const { data, error } = await client
-          .from('boarddeck_profiles')
-          .select('progress_data, updated_at')
-          .eq('user_id', sessionUser.id)
-          .maybeSingle();
-        if (error) throw error;
-
-        const localState = window.__getBoardDeckState();
-        const merged = mergeProgress(localState, data?.progress_data || {});
+        const res = await request('/boarddeck/progress');
+        const merged = mergeProgress(window.__getBoardDeckState(), (res && res.data) || {});
         if (window.__applyMergedCloudState) window.__applyMergedCloudState(merged);
-
-        const { error: upErr } = await client
-          .from('boarddeck_profiles')
-          .upsert({ user_id: sessionUser.id, email: sessionUser.email, progress_data: merged }, { onConflict: 'user_id' });
-        if (upErr) throw upErr;
-
-        syncStatus = {
-          mode: 'connected',
-          label: 'Cloud Synced',
-          email: sessionUser.email,
-          lastSyncedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          error: null
-        };
-        emit();
+        await pushState(merged);
+        setStatus({ mode: 'connected', label: 'Synced', email: access.name, lastSyncedAt: nowLabel(), error: null });
       } catch (err) {
-        syncStatus = {
-          mode: 'error',
-          label: 'Sync Error',
-          email: sessionUser.email,
-          lastSyncedAt: syncStatus.lastSyncedAt,
-          error: String(err.message || err)
-        };
-        emit();
+        setStatus({ mode: 'error', label: 'Sync Error', error: String(err.message || err) });
       } finally {
         pulling = false;
       }
     },
 
     schedulePush() {
-      if (!client || !sessionUser || !window.__getBoardDeckState) return;
+      if (!access || !window.__getBoardDeckState) return;
       clearTimeout(pushTimer);
-      syncStatus = { ...syncStatus, mode: 'syncing', label: 'Saving...' };
-      emit();
+      setStatus({ mode: 'syncing', label: 'Saving...' });
       pushTimer = setTimeout(async () => {
         try {
-          const payload = window.__getBoardDeckState();
-          const { error } = await client
-            .from('boarddeck_profiles')
-            .upsert({ user_id: sessionUser.id, email: sessionUser.email, progress_data: payload }, { onConflict: 'user_id' });
-          if (error) throw error;
-          syncStatus = {
-            mode: 'connected',
-            label: 'Cloud Synced',
-            email: sessionUser.email,
-            lastSyncedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            error: null
-          };
-          emit();
+          await pushState(window.__getBoardDeckState());
+          setStatus({ mode: 'connected', label: 'Synced', email: access.name, lastSyncedAt: nowLabel(), error: null });
         } catch (err) {
-          syncStatus = {
-            mode: 'error',
-            label: 'Sync Error',
-            email: sessionUser.email,
-            lastSyncedAt: syncStatus.lastSyncedAt,
-            error: String(err.message || err)
-          };
-          emit();
+          setStatus({ mode: 'error', label: 'Sync Error', error: String(err.message || err) });
         }
       }, 900);
+    },
+
+    // Signs out of Examnix itself (one login for both apps), then returns to Examnix.
+    async signOut() {
+      const path = access && access.kind === 'student' ? '/student/logout' : '/auth/logout';
+      try { await request(path, { method: 'POST', body: '{}' }); } catch (_) {}
+      try { localStorage.removeItem(ACCOUNT_KEY); } catch (_) {}
+      if (window.__resetBoardDeckState) window.__resetBoardDeckState();
+      window.location.assign('/');
     }
   };
 })();

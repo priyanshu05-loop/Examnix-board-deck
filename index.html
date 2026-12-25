@@ -2,6 +2,13 @@
 <html lang="en" data-type="software">
 <head>
   <meta charset="UTF-8" />
+  <!-- Examnix serves this app at /boarddeck (its trailingSlash:false strips the slash). The base keeps relative
+       assets/… and data/… URLs (and the browser's preload scanner) inside /boarddeck/; the script makes the page
+       URL match the base so in-page #fragment references (MathJax SVG glyphs) still resolve to this document. -->
+  <base href="/boarddeck/" />
+  <script>
+    if (location.pathname === '/boarddeck') history.replaceState(null, '', '/boarddeck/' + location.search + location.hash);
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="page-type" content="software" />
   <meta name="site-kind" content="software" />
@@ -27,7 +34,6 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="assets/styles.css" />
   <link rel="stylesheet" href="assets/paper.css" />
-  <script defer src="/_vercel/insights/script.js"></script>
   <script>
     if (!matchMedia('(prefers-reduced-motion:reduce)').matches) {
       document.documentElement.classList.add('m-enter');
@@ -53,10 +59,9 @@
     };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/startup.js" async></script>
-  <script src="assets/supa-env.js" defer></script>
   <script src="assets/sync.js" defer></script>
   <script src="assets/app.js" defer></script>
-  <script src="assets/paper.js" defer></script>
+  <!-- The Paper / DPP generator is served by Examnix to institute staff and teachers only (see assets/sync.js). -->
 </head>
 <body>
   <div class="shell is-home" id="shell">
