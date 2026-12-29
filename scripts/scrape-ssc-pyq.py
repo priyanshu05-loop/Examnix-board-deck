@@ -8,7 +8,9 @@ Standard library only. Run locally (not in CI), after scrape-textbook.py --strea
 
     python3 scripts/scrape-ssc-pyq.py                     # all four papers
     python3 scripts/scrape-ssc-pyq.py --subject alg --papers 1 --no-solutions   # quick test
+    python3 scripts/scrape-ssc-pyq.py --subject sst       # History & Civics, Geography only
 
+'all' is Maths + Science; Social Studies ('sst') needs scrape-textbook.py --stream sst first.
 Shares the page cache (.cache/shaalaa/) and helpers with scrape-textbook.py.
 Chapter mapping: (1) same Shaalaa question as a textbook question, (2) a concept already
 mapped by (1), (3) closest textbook chapter by wording (TF-IDF over the textbook questions and
@@ -37,10 +39,17 @@ SUBJECTS = {
     'geo': ('ssc-math', 'geometry-mathematics-2_3278', 'sscm'),
     'sci1': ('ssc-sci', 'science-and-tech-1_3355', 'sscs'),
     'sci2': ('ssc-sci', 'science-and-tech-2_3285', 'sscs'),
+    'hist': ('ssc-hist', 'history-and-political-science-social-science-1_3287', 'sschist'),
+    'geog': ('ssc-geog', 'geography-social-science-2_3289', 'sscgeog'),
 }
+# 'all' stays Maths + Science; Social Studies has its own group, so a refresh of one never
+# renumbers the uids (student progress, Hindi translations) of the other.
+SUBJECT_GROUPS = {'all': ['alg', 'geo', 'sci1', 'sci2'], 'sst': ['geog', 'hist']}
+SST_STREAMS = ('ssc-hist', 'ssc-geog')
 FIRST_YEAR, LAST_YEAR = 2020, 2026
 TITLES = {'alg': 'Algebra (Maths Part 1)', 'geo': 'Geometry (Maths Part 2)',
-          'sci1': 'Science & Technology Part 1', 'sci2': 'Science & Technology Part 2'}
+          'sci1': 'Science & Technology Part 1', 'sci2': 'Science & Technology Part 2',
+          'hist': 'History & Political Science', 'geog': 'Geography'}
 
 # Keyword fallback: chapter -> regex over concept + question text (lower case).
 KEYWORDS = {
@@ -76,7 +85,47 @@ KEYWORDS = {
     'sci2-07': r"microb|bacteria|fungi|virus|yeast|fermentation|antibiotic|probiotic|lactobacill|biofuel|bioremediation|pathogen",
     'sci2-08': r"stem cell|biotechnology|organ donation|cloning|transgenic|genetic engineering|vaccine|gene therapy|bt cotton|biotech",
     'sci2-09': r"social health|addiction|stress|alcohol|tobacco|drug|cyber|mental health|smoking",
+    'hist-01': r"voltaire|rank[eé]|karl marx|foucault|hegel|dialectic|annales|feminist|herodotus|modern historiography|class (theory|struggle)|archaeology of knowledge",
+    'hist-02': r"bakhar|orientalist|nationalis|colonial histor|subaltern|marxist histor|sohagaura|savarkar|kosambi|cunningham|john marshall|rajatarangini|kalhan|tarabai",
+    'hist-03': r"applied history|public history|museum|intangible|heritage sites?",
+    'hist-04': r"\barts?\b|paint|sculpt|architect|temple|mathura school|warli|hemadpanti|chitrakathi|style",
+    'hist-05': r"newspaper|television|radio|akashwani|media|press|darpan|bengal gazette|doordarshan|periodical|journal",
+    'hist-06': r"theatre|drama|keertan|bharud|lalit|dashavatar|tamasha|powada|film|cinema|bhajan|puppet|entertainment",
+    'hist-07': r"sport|game|olympic|dhyan ?chand|toy|mallakhamb|kabaddi|hockey|chess|cricket",
+    'hist-08': r"touris|travel|thomas cook|marco polo|ibn batuta|bhilar|tourist|benjamin|yuan ch?wang|columbus",
+    'hist-09': r"librar|archive|encyclop|kosh|dictionar|sources of history|conservation|preserv",
+    'civ-01': r"judiciary|social justice|reservation|women|right.?based|right to information|decentrali|democra|constitution|voting age|court",
+    'civ-02': r"election|commission|constituenc|code of conduct|vote|voter|midterm|ballot|evm",
+    'civ-03': r"part(y|ies)|coalition|regionalis",
+    'civ-04': r"movement|tribal|adivasi|farmer|consumer|environment|green revolution|worker",
+    'civ-05': r"challenge|corrupt|criminali|terroris|naxal|left extrem|dynast|communalis",
+    'geog-01': r"field visit|questionnaire|litter|visit",
+    'geog-02': r"location|extent|hemisphere|latitud|longitud|historical background|independence|government|capital|area.?wise|indian ocean",
+    'geog-03': r"physiograph|himalaya|highland|escarpment|plain|peninsul|plateau|river|drainage|amazon basin|coast|island|delta|ganga|pantanal|port",
+    'geog-04': r"climat|rain|monsoon|temperature|cyclone|snowfall|wind|season|frost|tropic",
+    'geog-05': r"vegetation|forest|wildlife|deciduous|evergreen|animal|deforestation|thorny|anaconda|condor",
+    'geog-06': r"population|densit|sex ratio|age group|life expectancy|literacy|pyramid|birth rate|death rate",
+    'geog-07': r"settlement|urbani[sz]|village|nucleated|dispersed|rural",
+    'geog-08': r"econom|occupation|agricultur|mining|fishing|industr|trade|gdp|per capita|national income|coffee|export|primary activit|land availability",
+    'geog-09': r"touris|transport|communicat|railway|road|waterway|telecom|internet|time zone|airway|standard time",
     'sci2-10': r"disaster|earthquake|flood|cyclone|landslide|first aid|fire|tsunami|drought|mock drill",
+}
+
+# Chapters checked by hand: mostly concept maps, whose only text is in the picture.
+CHAPTER_FIX = {
+    ('hist', '2020 March', '1.B.3'): 'hist-08', ('hist', '2020 March', '9.B'): 'civ-04',
+    ('hist', '2022 April', '2.A.3'): 'hist-03', ('hist', '2022 April', '5.D'): 'hist-08',
+    ('hist', '2023 March', '1.A.3'): 'hist-02', ('hist', '2023 July', '1.A.3'): 'hist-09',
+    ('hist', '2024 July', '8.B.2'): 'civ-05',
+    ('hist', '2025 March', '2.A.2'): 'hist-05', ('hist', '2025 March', '2.A.3'): 'hist-08',
+    ('hist', '2025 March', '8.B.1'): 'civ-02', ('hist', '2025 March', '8.B.2'): 'civ-05',
+    ('hist', '2025 July', '1. (B) (2)'): 'hist-04', ('hist', '2025 July', '8. (B) (1)'): 'civ-02',
+    ('hist', '2026 March', '2. (A) (2)'): 'hist-03', ('hist', '2026 March', '2. (A) (3)'): 'hist-09',
+    ('hist', '2026 March', '8. (B) (2)'): 'civ-04', ('hist', '2026 March', '9. (2)'): 'civ-05',
+    ('geog', '2023 July', '1.ii'): 'geog-02', ('geog', '2024 March', '5.3'): 'geog-07',
+    ('geog', '2024 July', '1.2'): 'geog-08', ('geog', '2024 July', '2.4'): 'geog-09',
+    ('geog', '2026 March', '2. (1)'): 'geog-02', ('geog', '2026 March', '3. (1)'): 'geog-01',
+    ('geog', '2026 March', '7. (3)'): 'geog-01',
 }
 
 DATE_RE = re.compile(r'Date\s*(?:&amp;|&)?\s*Time:\s*(\d{1,2})\w*\s+([A-Za-z]+)\s+(\d{4})', re.I)
@@ -136,8 +185,56 @@ def parse_paper(page):
     return label, qs
 
 
-def section_for(q_num, stream=''):
+HIST_SECTIONS = {'1A': 'mcq', '1B': 'pair', '2A': 'hmap', '2B': 'hnote', '3': 'sa2', '4': 'la4', '5': 'sa3',
+                 '6': 'cmcq', '7': 'ctf', '8A': 'ccon', '8B': 'cmap', '9': 'cans'}
+GEOG_SECTIONS = {'1': 'mcq', '2': 'vsa', '3': 'sa2', '4': 'gmap', '5': 'sa3', '6': 'graph', '7': 'la4'}
+
+
+def sst_question(q_num):
+    """('8', 'B') from any of '8.B.1', '8. (B) (1)', '8B'."""
+    m = re.match(r'\W*(\d)\W*([AB](?![A-Z]))?', q_num.upper())
+    if not m:
+        raise ValueError(f'unexpected question number {q_num!r}')
+    return m.group(1), m.group(2) or ''
+
+
+def geog_sub(q_num):
+    """Second level of a Geography question number, as '1'-'5': '7.1.ii' -> '1', '4. (B)' -> '2'."""
+    m = re.match(r'\W*\d\W*([a-z]+|\d)', q_num.lower())
+    sub = m.group(1) if m else ''
+    return {'i': '1', 'ii': '2', 'iii': '3', 'iv': '4', 'v': '5', 'a': '1', 'b': '2', 'c': '3', 'd': '4'}.get(sub, sub)
+
+
+def join_geog_halves(qs):
+    """Geography Q.7 is 4M per question, but Shaalaa lists some as (a) + (b). Join those into one."""
+    out = []
+    for q in qs:
+        prev = out[-1] if out else None
+        if (prev and q['marks'] < 4 and prev['marks'] < 4 and sst_question(q['q_num'])[0] == '7'
+                and sst_question(prev['q_num'])[0] == '7' and geog_sub(prev['q_num']) == geog_sub(q['q_num'])):
+            prev['halves'].append(q)
+            prev['marks'] += q['marks']
+            continue
+        q['halves'] = [q.copy()]
+        out.append(q)
+    for q in out:
+        if len(q['halves']) > 1:
+            q['q_num'] = '7.' + geog_sub(q['q_num'])
+            q['prompt_inner'] = ''.join(f'<div>({c}) {h["prompt_inner"]}</div>' for c, h in zip('abcd', q['halves']))
+    return out
+
+
+def section_for(q_num, stream='', marks=0):
     """Board question number -> section. SSC Maths Q.5 (3M, any one) is its own section 'sa5'."""
+    if stream == 'ssc-hist':
+        n, part = sst_question(q_num)
+        return HIST_SECTIONS.get(n + part) or HIST_SECTIONS[n]
+    if stream == 'ssc-geog':
+        n, _ = sst_question(q_num)
+        if n == '4' and geog_sub(q_num) == '2':
+            return 'gmap2'  # Q.4 (B) read the map; Q.4 (A) is marking an outline map
+        # Q.3 is five 1M questions (any 4) in 2022 and since 2023 July; three 2M notes (any 2) otherwise.
+        return 'one' if n == '3' and marks == 1 else GEOG_SECTIONS[n]
     n = q_num.upper().replace(' ', '')
     if stream == 'ssc-math' and n.startswith('5'):
         return 'sa5'
@@ -154,8 +251,28 @@ def section_for(q_num, stream=''):
     return 'sa2'
 
 
+def chapter_prefix(subj, q_num):
+    """Chapters a question can belong to. In the History paper Q.6-9 are Political Science (Civics)."""
+    return 'civ-' if subj == 'hist' and int(sst_question(q_num)[0]) >= 6 else subj + '-'
+
+
 def norm(s):
     return re.sub(r'[^a-z0-9]+', ' ', s.lower()).strip()
+
+
+GENERIC_RE = re.compile(r'^(complete|observe|read|fill|study|identify|find|choose|match|mark|with the help)\b')
+
+
+def repeat_key(q, stream):
+    """Text that marks two board questions as the same one ('' = compare by Shaalaa id only)."""
+    text = norm(q['prompt_text'])
+    if stream not in SST_STREAMS:
+        return text[:160]
+    # "Identify the wrong pair" / "Complete the concept map" are worded alike every year:
+    # the options or the picture are the real question.
+    if q['options']:
+        return text + ' | ' + ' '.join(sorted(norm(o) for o in q['options']))
+    return '' if GENERIC_RE.match(text) and ('<img' in q['prompt_html'] or len(text) < 60) else text
 
 
 STOP = set(('the and for are with from that this which what find following given write answer question then '
@@ -186,12 +303,12 @@ class ChapterIndex:
         n = math.sqrt(sum(x * x for x in v.values())) or 1
         return {w: x / n for w, x in v.items()}
 
-    def predict(self, subj, text):
+    def predict(self, prefix, text):
         q = self._norm(collections.Counter(tokens(text)))
         low = text.lower()
         best, score = None, -1.0
         for ch, v in self.vec.items():
-            if not ch.startswith(subj + '-'):
+            if not ch.startswith(prefix):
                 continue
             sc = sum(x * v.get(w, 0) for w, x in q.items()) + 0.03 * len(re.findall(KEYWORDS[ch], low))
             if sc > score:
@@ -201,23 +318,26 @@ class ChapterIndex:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--subject', default='all', choices=sorted(SUBJECTS) + ['all'])
+    ap.add_argument('--subject', default='all', choices=sorted(SUBJECTS) + sorted(SUBJECT_GROUPS))
     ap.add_argument('--papers', type=int, default=0, help='limit papers per subject (test)')
     ap.add_argument('--no-solutions', action='store_true')
     ap.add_argument('--delay', type=float, default=1.5)
     args = ap.parse_args()
-    subjects = sorted(SUBJECTS) if args.subject == 'all' else [args.subject]
+    subjects = SUBJECT_GROUPS.get(args.subject, [args.subject])
 
     # textbook question id -> chapter, for direct mapping
     tb_chapter, docs = {}, []
-    for stream in ('ssc-math', 'ssc-sci'):
+    tb_streams = {SUBJECTS[s][0] for s in subjects}
+    if tb_streams & {'ssc-math', 'ssc-sci'}:
+        tb_streams |= {'ssc-math', 'ssc-sci'}
+    for stream in sorted(tb_streams):
         p = os.path.join(ROOT, 'data', f'{stream}-textbook.json')
         if os.path.exists(p):
             for q in json.load(open(p, encoding='utf8'))['questions']:
                 tb_chapter[q['uid'].rsplit('-', 1)[1]] = q['chapter_id']
                 docs.append((q['chapter_id'], q['prompt_text'] + ' ' + tb.to_text(q['solution_html'])[:800]))
     if not docs:
-        sys.exit('Run scripts/scrape-textbook.py --stream ssc first (needed for chapter mapping).')
+        sys.exit('Run scripts/scrape-textbook.py --stream ssc (or sst) first (needed for chapter mapping).')
     index = ChapterIndex(docs)
 
     raw = collections.defaultdict(list)   # subj -> list of (paper, question)
@@ -243,6 +363,8 @@ def main():
                 print(f'  {label}: duplicate paper, skipped {p["url"]}')
                 continue
             seen_labels.add(label)
+            if subj == 'geog':
+                qs = join_geog_halves(qs)
             p['label'] = label
             p['paper_label'] = p['acad'] + ' Official' + (' (July)' if 'July' in label else '')
             print(f'  {label}: {len(qs)} questions', flush=True)
@@ -261,25 +383,35 @@ def main():
     by_stream = collections.defaultdict(lambda: collections.defaultdict(list))
     stats = collections.Counter()
     for subj, items in raw.items():
-        stream, _, prefix = SUBJECTS[subj]
+        stream = SUBJECTS[subj][0]
         for p, q in items:
+            if stream == 'ssc-hist' and q['marks'] == 1 and sst_question(q['q_num'])[0] == '7':
+                q['marks'] = 2.0  # Shaalaa lists 1M for 2026 March; the paper only totals 40 with 2M each
+            prefix = chapter_prefix(subj, q['q_num']) if stream == 'ssc-hist' else subj + '-'
             ch = tb_chapter.get(q['qid'])
             how = 'id'
-            if not (ch and ch.startswith(subj + '-')):
+            if not (ch and ch.startswith(prefix)):
                 ch, how = None, 'concept'
                 cc = concept_ch.get(q['concept'])
                 if cc:
-                    cand = [c for c, _ in cc.most_common() if c.startswith(subj + '-')]
+                    cand = [c for c, _ in cc.most_common() if c.startswith(prefix)]
                     ch = cand[0] if cand else None
             sol_html, correct = '', -1
-            if not args.no_solutions and q['solution_url']:
+            halves = q.get('halves') or [q]
+            for i, h in enumerate(halves):
+                if args.no_solutions or not h['solution_url']:
+                    continue
                 try:
-                    sol_html, correct = tb.parse_solution(tb.fetch(q['solution_url'].split('#')[0], args.delay))
+                    part, correct = tb.parse_solution(tb.fetch(h['solution_url'].split('#')[0], args.delay))
+                    sol_html += f'<p><strong>({"abcd"[i]})</strong></p>{part}' if len(halves) > 1 else part
                 except Exception as e:  # noqa: BLE001
-                    print(f'  solution failed {q["qid"]}: {e}', file=sys.stderr)
+                    print(f'  solution failed {h["qid"]}: {e}', file=sys.stderr)
             if not ch:
                 how = 'similarity'
-                ch = index.predict(subj, ' '.join([q['concept'], tb.to_text(q['prompt_inner']), tb.to_text(sol_html)[:800]]))
+                ch = index.predict(prefix, ' '.join([q['concept'], tb.to_text(q['prompt_inner']), tb.to_text(sol_html)[:800]]))
+            fix = CHAPTER_FIX.get((subj, p['label'], q['q_num']))
+            if fix:
+                ch, how = fix, 'by hand'
             stats[how] += 1
             if how == 'similarity':
                 review.append(f'{how}\t{ch}\t{p["label"]}\t{q["q_num"]}\t{q["concept"]}\t{tb.to_text(q["prompt_inner"])[:100]}')
@@ -308,7 +440,7 @@ def main():
                 'solution_url': q['solution_url'],
                 'solution_html': sol_html,
                 'chapter_id': ch,
-                'section_id': section_for(q['q_num'], stream),
+                'section_id': section_for(q['q_num'], stream, q['marks']),
             })
 
     # repeats: same Shaalaa question or same normalised text across papers
@@ -316,13 +448,13 @@ def main():
         for subj, qs in subjs.items():
             groups = collections.defaultdict(list)
             for q in qs:
-                key = norm(q['prompt_text'])[:160] or q['qid']
+                key = repeat_key(q, stream) or q['qid']
                 groups[key].append(q)
                 if q['qid']:
                     groups['id:' + q['qid']].append(q)
             for q in qs:
                 years = set()
-                for key in (norm(q['prompt_text'])[:160], 'id:' + q['qid']):
+                for key in (repeat_key(q, stream), 'id:' + q['qid']):
                     years.update(x['year'] for x in groups.get(key, []))
                 years.discard(q['year'])
                 q['repeat_years'] = sorted(years)
@@ -341,7 +473,7 @@ def write_streams(by_stream, archive, subjects):
     for stream in sorted({SUBJECTS[s][0] for s in subjects}):
         path = os.path.join(ROOT, 'data', stream + '.json')
         data = json.load(open(path, encoding='utf8'))
-        prefix = 'sscm' if stream == 'ssc-math' else 'sscs'
+        prefix = next(v[2] for v in SUBJECTS.values() if v[0] == stream)
         for subj in data['subjects']:
             if subj in subjects:
                 qs = sorted(by_stream[stream].get(subj, []), key=lambda q: (q['year'], q['q_num']))
@@ -353,10 +485,11 @@ def write_streams(by_stream, archive, subjects):
                 q['uid'] = f'{prefix}-{n}'
                 q.pop('qid', None)
         allq = [q for s in data['subjects'].values() for q in s['questions']]
-        papers = {(q['chapter_id'].split('-')[0], q['year']) for q in allq}
+        papers = {(k, q['year']) for k, s in data['subjects'].items() for q in s['questions']}
         data['papersCount'] = len(papers)
         if allq:
-            data['yearRange'] = f'{FIRST_YEAR}–{LAST_YEAR} Official'
+            first = min(q['year'][:4] for q in allq) if stream in SST_STREAMS else FIRST_YEAR
+            data['yearRange'] = f'{first}–{LAST_YEAR} Official'
         rows = [r for r in data.get('archiveRows', []) if 'textbook' in r.get('paper', '').lower() or 'Std 10' == r.get('year')]
         for subj in data['subjects']:
             rows += [r for r in archive.get(subj, [])]

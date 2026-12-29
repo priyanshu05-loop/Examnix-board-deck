@@ -267,7 +267,8 @@ def sst_section(ch_id, text, is_mcq):
     if re.search(r'\bgraph\b|bar diagram|pyramid|statistical', t):
         return 'graph', None
     if re.search(r'outline map|(on|in|observe|study|read|with the help of) (the |a |given |following )*maps?\b', t):
-        return 'gmap', None
+        # Q.4 (A) marks things on an outline map, Q.4 (B) reads a printed one.
+        return ('gmap' if re.search(r'outline map|\bshow the\b|\bmark the\b', t) else 'gmap2'), None
     if re.search(r'short notes?|write (a )?notes?', t):
         return 'sa2', None
     if re.search(r'geographical reasons?|give reasons?|with reasons?', t):

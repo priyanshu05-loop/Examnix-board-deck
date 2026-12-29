@@ -695,7 +695,7 @@
     return (MANIFEST && MANIFEST.streams.find(s => s.id === streamId)) || null;
   }
 
-  // SSC Class 10 streams are textbook-only (no PYQ archive yet).
+  // SSC Class 10 streams (Maths, Science, History & Civics, Geography).
   function isSscStream(streamId) {
     const meta = getStreamManifest(streamId);
     return !!(meta && meta.group === 'ssc');
@@ -1294,7 +1294,7 @@
                 : cet
                 ? `Every ${escapeHtml((cetStreams[0] && cetStreams[0].yearRange) || '')} MHT CET shift, chapter-mapped with answer keys and full solutions. Drill by chapter, sit a shift as a timed mock, or generate your own paper.`
                 : ssc
-                ? 'Chapter-mapped 2020–2026 board PYQs and 2-hour 40-mark mocks for Algebra, Geometry and Science Part 1 &amp; 2, plus Balbharati textbook solutions for these, History &amp; Civics and Geography.'
+                ? 'Chapter-mapped 2020–2026 board PYQs and 2-hour 40-mark mocks for Algebra, Geometry, Science Part 1 &amp; 2, History &amp; Civics and Geography, plus Balbharati textbook solutions.'
                 : `Chapter-mapped PYQs, verified repeat patterns, and 3-hour timed mocks across ${hscStreams.length} isolated exam streams.`}</p>
               <div class="hero-cta-row" data-enter="4">
                 <button class="btn primary" onclick="document.getElementById('subjectsDirectory')?.scrollIntoView({behavior:'smooth'})">Explore Subjects ${ICONS.arrow}</button>
