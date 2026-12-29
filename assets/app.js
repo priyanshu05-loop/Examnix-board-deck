@@ -1294,7 +1294,7 @@
                 : cet
                 ? `Every ${escapeHtml((cetStreams[0] && cetStreams[0].yearRange) || '')} MHT CET shift, chapter-mapped with answer keys and full solutions. Drill by chapter, sit a shift as a timed mock, or generate your own paper.`
                 : ssc
-                ? 'Chapter-mapped 2020–2026 board PYQs and 2-hour 40-mark mocks for Algebra, Geometry and Science Part 1 &amp; 2, plus Balbharati textbook solutions for these and History &amp; Civics.'
+                ? 'Chapter-mapped 2020–2026 board PYQs and 2-hour 40-mark mocks for Algebra, Geometry and Science Part 1 &amp; 2, plus Balbharati textbook solutions for these, History &amp; Civics and Geography.'
                 : `Chapter-mapped PYQs, verified repeat patterns, and 3-hour timed mocks across ${hscStreams.length} isolated exam streams.`}</p>
               <div class="hero-cta-row" data-enter="4">
                 <button class="btn primary" onclick="document.getElementById('subjectsDirectory')?.scrollIntoView({behavior:'smooth'})">Explore Subjects ${ICONS.arrow}</button>
@@ -2653,6 +2653,7 @@
       'Science: "Give scientific reasons" questions repeat every year.',
       'Draw neat, labelled diagrams for easy Science marks.',
       'History: textbook concept charts and wrong pairs come back in Q.1 and Q.2.',
+      'Geography maps: use a pencil and always give an index.',
       'Use the Paper Generator to make a 40-mark practice paper.',
       'Questions asked 2x+ carry the highest board ROI.',
       'Press R to toggle solutions without touching the mouse.'
