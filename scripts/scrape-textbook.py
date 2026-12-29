@@ -6,6 +6,7 @@ Standard library only. Run locally (not in CI):
 
     python3 scripts/scrape-textbook.py --stream all          # phy, chem, bio, math (HSC 12)
     python3 scripts/scrape-textbook.py --stream ssc          # ssc-math, ssc-sci (SSC 10)
+    python3 scripts/scrape-textbook.py --stream sst          # ssc-hist, ssc-geog (SSC 10)
     python3 scripts/scrape-textbook.py --stream phy
     python3 scripts/scrape-textbook.py --stream phy --chapters 1,2 --no-solutions   # quick test
 
@@ -64,8 +65,17 @@ BOOKS = {
             {'url': TB + 'science-and-technology-2-english-standard-10-maharashtra-state-board_53', 'ch_offset': 0, 'subj': 'sci2'},
         ],
     },
+    'ssc-hist': {
+        'title': 'Balbharati History & Political Science Std 10 · Textbook Solutions',
+        # One book, two parts that both number their chapters from 1 (History 1-9, then Civics 1-5).
+        'books': [{'url': TB + 'history-and-political-science-english-standard-10-maharashtra-state-board_105', 'ch_offset': 0, 'subjs': ['hist', 'civ']}],
+    },
+    'ssc-geog': {
+        'title': 'Balbharati Geography Std 10 · Textbook Solutions',
+        'books': [{'url': TB + 'geography-english-standard-10-maharashtra-state-board_104', 'ch_offset': 0, 'subj': 'geog'}],
+    },
 }
-GROUPS = {'all': ['phy', 'chem', 'bio', 'math'], 'ssc': ['ssc-math', 'ssc-sci']}
+GROUPS = {'all': ['phy', 'chem', 'bio', 'math'], 'ssc': ['ssc-math', 'ssc-sci'], 'sst': ['ssc-hist', 'ssc-geog']}
 
 _last_fetch = [0.0]
 
@@ -147,6 +157,23 @@ def parse_chapter_links(book_html):
     return dict(sorted(links.items()))
 
 
+def parse_chapter_parts(book_html, subjs):
+    """[(subj, chapter number, url)] for a book whose parts each restart at chapter 1."""
+    out, seen, part, last = [], set(), 0, 0
+    for m in re.finditer(r'href="(/textbook-solutions/c/[^"#]*-chapter-(\d+)-[^"#]*_\d+)"', book_html):
+        if m.group(1) in seen:
+            continue
+        seen.add(m.group(1))
+        num = int(m.group(2))
+        if num <= last:
+            part += 1
+        last = num
+        if part >= len(subjs):
+            raise ValueError(f'more book parts than {subjs}: {m.group(1)}')
+        out.append((subjs[part], num, BASE + m.group(1)))
+    return out
+
+
 def parse_chapter(page):
     """Yield dicts: group, subgroup, q_num, page, prompt_html, options_html, solution_url, sid."""
     out = []
@@ -201,6 +228,53 @@ def parse_solution(page):
     return '\n'.join(answers), correct
 
 
+def sst_section(ch_id, text, is_mcq):
+    """(section_id, marks or None) of a Social Studies textbook question: the board question it
+    would be asked as. Marks are only set where they differ from the section's own marks."""
+    t = text.lower()
+    chart = re.search(r'(complete|fill|prepare|draw)\b.{0,60}\b(map|chart|table|diagram|time ?line|tree|flow|graph|picture)', t)
+    if ch_id.startswith('civ-'):
+        if 'true or false' in t or 'right or wrong' in t:
+            return 'ctf', None
+        if is_mcq:
+            return 'cmcq', None
+        if chart:
+            return 'cmap', None
+        return ('ccon' if re.search(r'explain the (following )?concept|short note|write a note', t) else 'cans'), None
+    if ch_id.startswith('hist-'):
+        if 'wrong pair' in t:
+            return 'pair', None
+        if is_mcq:
+            return 'mcq', None
+        if chart:
+            return 'hmap', None
+        if re.search(r'short notes?|write (a )?notes?|explain the (following )?concept', t):
+            return 'hnote', None
+        if re.search(r'with (its |their )?reasons?|give reasons?', t):
+            return 'sa2', None
+        if re.search(r'read the (following|given) (passage|extract)', t):
+            return 'la4', None
+        return 'sa3', None
+    # Geography
+    if 'match the' in t:
+        return 'vsa', 4
+    if 'odd man' in t or 'odd one' in t or 'odd factor' in t or 'wrong pair' in t:
+        return 'vsa', None
+    if re.search(r'right or wrong|true or false|one sentence|correct or incorrect', t):
+        return 'one', None
+    if is_mcq:
+        return 'mcq', None
+    if re.search(r'\bgraph\b|bar diagram|pyramid|statistical', t):
+        return 'graph', None
+    if re.search(r'outline map|(on|in|observe|study|read|with the help of) (the |a |given |following )*maps?\b', t):
+        return 'gmap', None
+    if re.search(r'short notes?|write (a )?notes?', t):
+        return 'sa2', None
+    if re.search(r'geographical reasons?|give reasons?|with reasons?', t):
+        return 'sa3', None
+    return 'la4', None
+
+
 def strip_p(h):
     h = h.strip()
     m = re.fullmatch(r'<p>(.*)</p>', h, re.S)
@@ -242,13 +316,17 @@ def scrape_stream(stream, args):
     questions = []
     seen = set()
     for b in book['books']:
-        chapters = parse_chapter_links(fetch(b['url'], args.delay))
+        book_html = fetch(b['url'], args.delay)
+        if 'subjs' in b:
+            chapters = parse_chapter_parts(book_html, b['subjs'])
+        else:
+            chapters = [(b.get('subj', stream), num, url) for num, url in parse_chapter_links(book_html).items()]
         print(f'[{stream}] {len(chapters)} chapters in {b["url"].rsplit("/", 1)[-1]}')
-        for num, url in chapters.items():
+        for subj, num, url in chapters:
             n = num + b['ch_offset']
             if want and n not in want:
                 continue
-            ch_id = f'{b.get("subj", stream)}-{n:02d}'
+            ch_id = f'{subj}-{n:02d}'
             if ch_id not in valid_ch:
                 print(f'  skip chapter {num}: {ch_id} not in {stream}.json meta', file=sys.stderr)
                 continue
@@ -290,6 +368,9 @@ def scrape_stream(stream, args):
                     'solution_html': sol_html,
                     'source_name': 'Shaalaa',
                 })
+                if stream in GROUPS['sst']:
+                    q = questions[-1]
+                    q['section_id'], q['marks'] = sst_section(ch_id, q['prompt_text'], is_mcq)
             # Save after every chapter so an interrupted run keeps its progress.
             write_output(stream, book, questions)
 

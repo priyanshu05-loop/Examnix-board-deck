@@ -24,7 +24,7 @@ Preparing for Maharashtra HSC Class 12 boards usually means juggling scattered P
 
 **Textbook Solutions (separate from PYQ counts):** Physics, Chemistry, Biology and Maths (Part 1 + 2) each have a dedicated *Textbook Solutions* tab with Balbharati Std 12 back-exercise and intext questions plus step-by-step solutions, chapter-mapped to the same units as the PYQs. More subjects can be added with the same scraper.
 
-**SSC Class 10 (Maharashtra State Board):** a separate *SSC · Class 10* tab on the home page covers **Mathematics** (Algebra Part 1 + Geometry Part 2) and **Science & Technology** (Part 1 + Part 2). Each has **board PYQs from the official 2020–2026 MSBSHSE papers** (March and July; there was no 2021 exam), with chapter drills, repeat flags and timed 40-mark mocks for every paper, plus the Balbharati Std 10 textbook exercises. Every question has a step-by-step solution (source: Shaalaa, linked on every question). The Paper Generator uses the 40-mark SSC pattern (Q.1 A/B, Q.2–Q.5; Std X, 2 hours). Data: `data/ssc-math.json`, `data/ssc-sci.json` (chapters and paper sections) and `data/ssc-math-textbook.json`, `data/ssc-sci-textbook.json` (questions).
+**SSC Class 10 (Maharashtra State Board):** a separate *SSC · Class 10* tab on the home page covers **Mathematics** (Algebra Part 1 + Geometry Part 2), **Science & Technology** (Part 1 + Part 2) and **History & Civics** (History and Political Science). History & Civics has the Balbharati textbook exercises only. Maths and Science each have **board PYQs from the official 2020–2026 MSBSHSE papers** (March and July; there was no 2021 exam), with chapter drills, repeat flags and timed 40-mark mocks for every paper, plus the Balbharati Std 10 textbook exercises. Every question has a step-by-step solution (source: Shaalaa, linked on every question). The Paper Generator uses the 40-mark SSC pattern (Q.1 A/B, Q.2–Q.5; Std X, 2 hours). Data: `data/ssc-math.json`, `data/ssc-sci.json` (chapters and paper sections) and `data/ssc-math-textbook.json`, `data/ssc-sci-textbook.json` (questions); History & Civics uses `data/ssc-hist*.json` the same way. Its textbook questions also carry a `section_id`, the board question they would be asked as.
 
 ## Key Features
 
@@ -92,6 +92,7 @@ node --check assets/sync.js
 python3 scripts/scrape-textbook.py --stream all                              # phy, chem, bio, math
 python3 scripts/scrape-textbook.py --stream ssc                              # ssc-math, ssc-sci (Class 10)
 python3 scripts/scrape-ssc-pyq.py                                            # SSC 10 board papers 2020–2026 (run after the textbook scrape)
+python3 scripts/scrape-textbook.py --stream sst                              # ssc-hist, ssc-geog (Class 10)
 python3 scripts/scrape-textbook.py --stream phy                              # one subject
 python3 scripts/scrape-textbook.py --stream phy --chapters 1 --no-solutions  # quick test
 ```

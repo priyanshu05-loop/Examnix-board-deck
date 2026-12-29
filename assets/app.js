@@ -55,7 +55,7 @@
     }
   ];
 
-  // Hero sample MCQs shown when the home page is on the SSC · Class 10 tab (official 2026 March papers).
+  // Hero sample MCQs shown when the home page is on the SSC · Class 10 tab (official 2026 March papers; History from the textbook).
   const HERO_SAMPLES_SSC = [
     {
       id: 'ssc-math',
@@ -86,6 +86,16 @@
       options: ['10 J', '10000 J', '0.1 J', '1000 J'],
       correct: 3,
       explain: 'Joule’s law: <i>H</i> = <i>I</i>&sup2;<i>Rt</i> = 1&sup2; × 100 × 10 = 1000 J.'
+    },
+    {
+      id: 'ssc-hist',
+      tab: 'History',
+      tag: 'Textbook · Historiography · 1M',
+      isMath: false,
+      prompt: 'It may be said that ______ was the founder of modern historiography.',
+      options: ['Voltaire', 'René Descartes', 'Leopold Ranké', 'Karl Marx'],
+      correct: 0,
+      explain: 'Voltaire held that history should cover social traditions, trade, economy and agriculture too, not only wars and dates.'
     }
   ];
   // Hero sample MCQs for the MHT CET tab.
@@ -1149,7 +1159,7 @@
 
     const sscGroups = `
           <div class="group-head">
-            <h2>SSC Class 10 · Mathematics &amp; Science</h2>
+            <h2>SSC Class 10 · Mathematics, Science &amp; Social Studies</h2>
             <span>Maharashtra State Board · 2020–2026 board papers &amp; Balbharati textbook (source: Shaalaa)</span>
           </div>
           <div class="subject-grid">
@@ -1276,7 +1286,7 @@
             <div class="home-hero">
               <div class="hero-eyebrow" data-enter="1">
                 <span class="dot"></span>
-                <span>${neet ? 'NEET · Medical Entrance' : cet ? 'MHT CET · PCM Entrance' : ssc ? 'Maharashtra SSC · Class 10 Maths &amp; Science' : 'Maharashtra HSC · Class 12 Science &amp; Bifocal'}</span>
+                <span>${neet ? 'NEET · Medical Entrance' : cet ? 'MHT CET · PCM Entrance' : ssc ? 'Maharashtra SSC · Class 10 Maths, Science &amp; Social Studies' : 'Maharashtra HSC · Class 12 Science &amp; Bifocal'}</span>
               </div>
               <h1 data-enter="2">${neet ? 'NEET PYQs, all subjects, mapped.' : cet ? 'MHT CET, every shift, mapped.' : ssc ? 'SSC boards, engineered to the mark.' : 'HSC boards, engineered to the mark.'}</h1>
               <p data-enter="3">${neet
@@ -1284,7 +1294,7 @@
                 : cet
                 ? `Every ${escapeHtml((cetStreams[0] && cetStreams[0].yearRange) || '')} MHT CET shift, chapter-mapped with answer keys and full solutions. Drill by chapter, sit a shift as a timed mock, or generate your own paper.`
                 : ssc
-                ? 'Chapter-mapped 2020–2026 board PYQs, Balbharati textbook solutions, and 2-hour 40-mark mocks for Algebra, Geometry and Science Part 1 &amp; 2.'
+                ? 'Chapter-mapped 2020–2026 board PYQs and 2-hour 40-mark mocks for Algebra, Geometry and Science Part 1 &amp; 2, plus Balbharati textbook solutions for these and History &amp; Civics.'
                 : `Chapter-mapped PYQs, verified repeat patterns, and 3-hour timed mocks across ${hscStreams.length} isolated exam streams.`}</p>
               <div class="hero-cta-row" data-enter="4">
                 <button class="btn primary" onclick="document.getElementById('subjectsDirectory')?.scrollIntoView({behavior:'smooth'})">Explore Subjects ${ICONS.arrow}</button>
@@ -2642,6 +2652,7 @@
       'Algebra Q.2 and Q.3 activities are copied from practice sets.',
       'Science: "Give scientific reasons" questions repeat every year.',
       'Draw neat, labelled diagrams for easy Science marks.',
+      'History: textbook concept charts and wrong pairs come back in Q.1 and Q.2.',
       'Use the Paper Generator to make a 40-mark practice paper.',
       'Questions asked 2x+ carry the highest board ROI.',
       'Press R to toggle solutions without touching the mouse.'
